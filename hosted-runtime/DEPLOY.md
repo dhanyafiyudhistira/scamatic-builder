@@ -1,4 +1,4 @@
-# SCADA / IoT runtime trial — engine 0.2.24
+# SCADA / IoT runtime deployment
 
 This package contains one published SCADA or IoT Dashboard and its private
 runtime API. It does not contain the Builder/editor, desktop credentials, draft,
@@ -12,7 +12,7 @@ requires its own email/password, connector credentials, and encryption key.
 The desktop computer does not need to stay online after deployment.
 
 In Builder, publish a SIMULATION, MONITOR ONLY or REAL PLC version, then choose File →
-Export runtime · Node / Railway or Export runtime · Vercel. SCADA exports include
+Deploy hosted runtime and select Regular hosting / Node.js, Vercel, or Netlify. SCADA exports include
 the exact published, sanitized SVG schematic plus referenced design images and
 process components. A missing or changed schematic blocks export. The target
 preserves the source project type and canvas; SCADA keeps its schematic layout.
@@ -49,9 +49,15 @@ and publish a new version with the updated Builder before exporting again.
 5. If `pinRequired` is true, set a new six-digit `SCADA_RUNTIME_PIN`. Weak repeated
    digits/sequences are rejected. The desktop PIN is never copied.
 
+## Deployment terminal
+
+Export and extract the ZIP for your chosen target. On SCAMATIC Desktop for Windows, choose a CLI action and select **Open deployment terminal**. The native prompt shows the selected folder, commands, and deployment effect. Confirm each launch to run those commands in a new terminal under your Windows account. Follow the provider's login and project or site selection prompts in that terminal. Each step must succeed before the next runs.
+
+In the browser or on other operating systems, copy the displayed commands and run them in your terminal from the extracted folder. On a regular hosting server, run the Node commands on the host itself, for example in its SSH terminal.
+
 ## Internal simulation
 
-SIMULATION supports both SCADA and IoT on Node/Railway and Vercel. Buttons,
+SIMULATION supports both SCADA and IoT on Node, Vercel, and Netlify. Buttons,
 sliders, manual/reset operation modes and operator-selected AUTO steps run
 against simulated values. Commands require login, CSRF, a valid runtime session,
 the target OPERATOR role and the source component's role/confirmation rules.
@@ -71,7 +77,7 @@ are restored when reopening. A continuously running background simulator is
 outside this package. Chart history is session-only unless archive storage is
 configured on the target. Live PLC commands remain unavailable.
 
-## Node server / Railway
+## Regular hosting / Node.js
 
 Deploy this extracted directory using the Dockerfile, or use install command
 `npm ci --omit=dev` and start command `npm start`. The server binds to `0.0.0.0`
@@ -94,10 +100,26 @@ without it, history is session-only.
 Choose the Vercel export in Builder to receive `vercel.json` and the runtime API
 function. Deploy the extracted directory; output directory is `dist`, build
 command is `npm run verify`, and install command is `npm ci --omit=dev`.
+Install the provider CLI with `npm install --global vercel` and sign in with
+`vercel login` if prompted. In the extracted
+folder, run `npm run verify` and `vercel deploy` for a preview. Choose
+`vercel deploy --prod` when ready to publish to the production URL.
 Set all target environment variables before opening the URL. The first API call
 performs the same import. Use `/api/health` to check provisioning and MongoDB.
 Cold starts and upstream latency are part of this trial. Requests are bounded
 by the function's 30-second duration. No WebSocket/worker beta is required.
+
+## Netlify export
+
+The Netlify ZIP includes `netlify.toml` and a Netlify Function for `/api/*`.
+Install the provider CLI with `npm install --global netlify-cli` and sign in with
+`netlify login` if prompted. From the
+extracted folder, run `npm ci --omit=dev`, `npm run verify`, and `netlify deploy`
+for a draft. Use `netlify deploy --prod` to publish to the production site.
+
+Set the target environment variables with Functions scope and the context that
+matches your deployment. Set `APP_ORIGIN` to the exact HTTPS origin used for
+sign-in. Use `/api/health` to check provisioning and MongoDB after deploying.
 
 ## Trial checks
 
@@ -120,6 +142,5 @@ conflicting immutable version/asset, or missing configuration fails import.
 After a newer version is activated, old function instances reject runtime reads
 with `DEPLOYMENT_VERSION_CHANGED` until clients reconnect to the new deployment.
 
-Netlify, automatic provider integration, live control RPC and multi-project
-hosting are outside this trial. Checksums detect corruption, not publisher identity.
-Successful local build does not prove a live provider deployment succeeded.
+Checksums detect package corruption. Confirm a provider deployment using the
+terminal output and the deployed runtime's health endpoint.

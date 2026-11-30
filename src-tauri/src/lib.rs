@@ -1,4 +1,6 @@
 mod connected;
+#[cfg(windows)]
+mod runtime_deploy;
 mod runtime_stream;
 
 use connected::{DesktopApi, DesktopApiRequest, DesktopApiResponse, DesktopInfo};
@@ -45,6 +47,31 @@ async fn desktop_runtime_disconnect(
     Ok(streams.disconnect(&connection_id).await)
 }
 
+#[tauri::command]
+async fn desktop_open_runtime_deployment(
+    window: tauri::WebviewWindow,
+    target: String,
+    action: String,
+) -> Result<bool, String> {
+    if window.label() != "main" {
+        return Err("Deployment terminal access is restricted to the main Builder window.".into());
+    }
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(move || runtime_deploy::open(window, &target, &action))
+            .await
+            .map_err(|error| format!("Could not complete the deployment prompt: {error}"))?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (target, action);
+        Err(
+            "Use the exported runtime folder and run the deployment commands in your terminal."
+                .into(),
+        )
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let api = DesktopApi::from_environment()
@@ -58,6 +85,7 @@ pub fn run() {
             desktop_asset_data_url,
             desktop_runtime_connect,
             desktop_runtime_disconnect,
+            desktop_open_runtime_deployment,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run SCAMATIC Desktop");

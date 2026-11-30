@@ -53,17 +53,16 @@ export function ValidationConsole({ open, minimized, schema, issues, origin = 'L
     if (!windowElement) return
     event.preventDefault()
     dragCleanupRef.current?.()
+    const scale = windowElement.currentCSSZoom || Number.parseFloat(getComputedStyle(document.body).zoom) || 1
     const bounds = windowElement.getBoundingClientRect()
     const startX = event.clientX
     const startY = event.clientY
-    const originX = bounds.left
-    const originY = bounds.top
     const move = moveEvent => {
       const width = windowElement.offsetWidth
       const height = windowElement.offsetHeight
       setPosition({
-        x: Math.max(8, Math.min(window.innerWidth - width - 8, originX + moveEvent.clientX - startX)),
-        y: Math.max(8, Math.min(window.innerHeight - Math.min(height, 54) - 8, originY + moveEvent.clientY - startY)),
+        x: Math.max(8, Math.min(window.innerWidth / scale - width - 8, (bounds.left + moveEvent.clientX - startX) / scale)),
+        y: Math.max(8, Math.min(window.innerHeight / scale - Math.min(height, 54) - 8, (bounds.top + moveEvent.clientY - startY) / scale)),
       })
     }
     const cleanup = () => {
@@ -117,7 +116,7 @@ export function ValidationConsole({ open, minimized, schema, issues, origin = 'L
         </div>
 
         <div className="sb-validation-console-output" tabIndex="0">
-          {diagnostics.length === 0 && <div className="sb-validation-console-pass"><span><img className="sb-check-icon" src="/check.svg" alt="" /></span><strong>No validation issues</strong><p>The current project schema is ready to publish.</p></div>}
+          {diagnostics.length === 0 && <div className="sb-validation-console-pass"><span className="sb-check-icon" aria-hidden="true" /><strong>No validation issues</strong><p>The current project schema is ready to publish.</p></div>}
           {diagnostics.length > 0 && filtered.length === 0 && <div className="sb-validation-console-empty"><strong>No matching diagnostics</strong><p>Adjust the search text or severity filter.</p></div>}
           {filtered.map(diagnostic => (
             <article className={`sb-validation-diagnostic ${diagnostic.severity}`} key={diagnostic.id}>

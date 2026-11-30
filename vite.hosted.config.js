@@ -27,7 +27,7 @@ export default defineConfig({
       },
       closeBundle() {
         mkdirSync(resolve(root, 'dist-hosted'), { recursive: true })
-        for (const name of ['logo-sb.png', 'check.svg', 'warning-triangle.svg', 'open-new-window (1).svg', 'grindstone-license.txt']) {
+        for (const name of ['logo-sb.png', 'check.svg', 'warning-triangle.svg', 'open-new-window (1).svg', 'grindstone-license.txt', 'lucide-license.txt']) {
           copyFileSync(resolve(root, 'public', name), resolve(root, 'dist-hosted', name))
         }
       },

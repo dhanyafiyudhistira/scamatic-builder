@@ -1,14 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { inflateRawSync } from 'node:zlib'
 import { BSON } from 'mongodb'
 import { ProjectDraft, ProjectVersion } from '../api/_lib/models.js'
 import { createProjectSchema, migrateProjectSchema } from '../shared/project-schema.js'
 import { createComponentInstance } from '../shared/component-registry.js'
-import { createDeployment, digestJson, verifyDeployment, exportRuntimeSchema, sha256 } from '../hosted-runtime/contract.js'
+import { createDeployment, digestJson, verifyDeployment, exportRuntimeSchema, sha256, RUNTIME_PACKAGE_ENGINE } from '../hosted-runtime/contract.js'
 import { createZip } from '../hosted-runtime/zip.js'
 import { runtimeRequestAllowed, createRuntimeApp } from '../hosted-runtime/app.js'
+import { adaptNetlifyRuntime } from '../hosted-runtime/netlify-entry.js'
 import { provisioningInput } from '../hosted-runtime/provision.js'
 import { prepareDesignAsset } from '../api/_lib/design-assets.js'
 import { sanitizeSvg } from '../api/_lib/svg.js'
@@ -36,6 +38,11 @@ function fixture(projectType = 'iot-dashboard') {
   }
   return { project, version, assets, connectors: [{ id: 'connector-a', environmentRef: 'production', config: { serverUrl: 'https://tb.example.com', deviceId: 'device-a' } }] }
 }
+
+test('hosted runtime engine version matches the Builder package used by the exporter', () => {
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.equal(RUNTIME_PACKAGE_ENGINE, version)
+})
 
 function persistedPublication(input, { legacyMinimize = false } = {}) {
   const snapshot = migrateProjectSchema(input.version.schema)
@@ -339,6 +346,33 @@ test('hosted HTTP surface does not expose the editor or package data and lowers 
   assert.deepEqual(auth.user.capabilities, ['runtime.view'])
   assert.equal(auth.user.workspaces, undefined)
   assert.equal((await fetch(base + '/api/commands', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectId: 'project-iot' }) })).status, 404)
+})
+
+test('Netlify function forwards rewritten paths, query values, and session cookies through the runtime boundary', async () => {
+  const deployment = createDeployment(fixture())
+  const handle = adaptNetlifyRuntime(createRuntimeApp({ deployment, root: process.cwd(), handlers: {
+    runtime: (req, res) => res.json({ slug: req.query.slug, profile: { id: 'real', commandEnabled: true } }),
+    auth: (req, res) => {
+      assert.equal(req.body.email, 'viewer@example.com')
+      res.setHeader('Set-Cookie', ['session=example; HttpOnly', 'csrf=example; Secure'])
+      res.json({ user: { role: 'OWNER', capabilities: ['project.manage'] } })
+    },
+  } }))
+  const request = (path, init = {}) => handle({ path, httpMethod: 'GET', headers: {}, ...init }, {})
+  const info = await request('/api/runtime-info')
+  assert.equal(info.statusCode, 200)
+  assert.equal(JSON.parse(info.body).slug, 'fleet')
+  const runtime = await request('/.netlify/functions/api/runtime', { queryStringParameters: { slug: 'fleet' } })
+  assert.equal(runtime.statusCode, 200)
+  assert.equal(JSON.parse(runtime.body).profile.commandEnabled, false)
+  const auth = await request('/.netlify/functions/api/auth', {
+    httpMethod: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'viewer@example.com', password: 'example' }),
+  })
+  assert.equal(auth.statusCode, 200)
+  assert.deepEqual(auth.multiValueHeaders['set-cookie'], ['session=example; HttpOnly', 'csrf=example; Secure'])
+  assert.equal((await request('/.netlify/functions/api/draft')).statusCode, 404)
 })
 
 test('provisioning requires target-only credentials and exact origin without using desktop sessions', () => {

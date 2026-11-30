@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RuntimeCanvas } from '../platform/RuntimeCanvas.jsx'
 import { apiRequest } from '../platform/api.js'
-import { ThemeToneToggle, useThemeTone } from '../platform/ThemeTone.jsx'
+import { THEME_TONE_LABELS, ThemeToneToggle, useThemeTone } from '../platform/ThemeTone.jsx'
 import { useBoardTone } from '../platform/BoardTone.jsx'
 import { appendRuntimeHistory, seedRuntimeHistory } from '../../shared/runtime-history.js'
 import { commandCompletionBudgetMs, commandResultCanReplace, commandResultRetentionMs, commandStatusPresentation, commandStatusRank, isPendingCommandStatus } from '../../shared/command-lifecycle.js'
@@ -1064,7 +1064,7 @@ function RuntimeConnectionNotice({ state, profile, bridgeHealth }) {
           : { title: 'CONNECTING RUNTIME', detail: 'Session restored · validating telemetry transport…' }
   return (
     <section className={`sb-runtime-connection-notice ${ready ? 'is-ready' : 'is-recovering'}`} role="status" aria-live="polite" aria-atomic="true">
-      <span className={ready ? 'sb-runtime-connection-check' : 'sb-runtime-connection-spinner'} aria-hidden="true">{ready ? <img className="sb-check-icon" src="/check.svg" alt="" /> : ''}</span>
+      <span className={ready ? 'sb-check-icon sb-runtime-connection-check' : 'sb-runtime-connection-spinner'} aria-hidden="true" />
       <span className="sb-runtime-connection-copy">
         <strong>{content.title}</strong>
         <small>{content.detail}</small>
@@ -1293,7 +1293,7 @@ function commandDeadlineFrom(createdAt, acknowledgmentTimeoutMs) {
 
 function RuntimeViewMenu({ boardTone, onBoardToneChange }) {
   const [open, setOpen] = useState(false)
-  const [themeTone, setThemeTone] = useThemeTone()
+  const [themeTone, toggleThemeTone] = useThemeTone()
   const rootRef = useRef(null)
   const triggerRef = useRef(null)
 
@@ -1345,11 +1345,11 @@ function RuntimeViewMenu({ boardTone, onBoardToneChange }) {
         <div id="sb-runtime-view-menu" className="sb-view-menu-popover" role="menu" aria-label="Runtime view options">
           <div className="sb-view-menu-summary">
             <span>Runtime view</span>
-            <strong>{themeTone === 'cyan' ? 'Cyan' : 'Grey'} · {boardTone === 'dark' ? 'Dark' : 'Light'}</strong>
+            <strong>{THEME_TONE_LABELS[themeTone]} · {boardTone === 'dark' ? 'Dark' : 'Light'}</strong>
           </div>
-          <button type="button" className="sb-view-menu-item" role="menuitem" onClick={() => choose(() => setThemeTone(themeTone === 'cyan' ? 'grey' : 'cyan'))}>
-            <span>Theme tone</span>
-            <small>{themeTone === 'cyan' ? 'Cyan' : 'Grey'}</small>
+          <button type="button" className="sb-view-menu-item" role="menuitem" onClick={() => choose(toggleThemeTone)}>
+            <span>Theme</span>
+            <small>{THEME_TONE_LABELS[themeTone]}</small>
           </button>
           <button type="button" className="sb-view-menu-item" role="menuitem" onClick={() => choose(() => onBoardToneChange(boardTone === 'dark' ? 'light' : 'dark'))}>
             <span>Board appearance</span>

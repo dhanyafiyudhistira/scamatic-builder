@@ -5,6 +5,7 @@ import { ThemeToneToggle } from './platform/ThemeTone'
 import { BoardToneToggle, useBoardTone } from './platform/BoardTone'
 import { useEditorHistory } from './platform/useEditorHistory'
 import { ComponentInspector, ComponentLibrary, LayersPanel, MockControls, TagManager } from './platform/BuilderPanels'
+import { Panel } from './platform/BuilderPanel.jsx'
 import { COMPONENT_REGISTRY, compatibleTags, componentAvailableForProject, componentDefinitionsForProject, createComponentInstance } from '../shared/component-registry.js'
 import { isMarkupLayer, MARKUP_TOOLS, MARKUP_TYPE, markupBox } from '../shared/markup-stroke.js'
 import { executeMockCommand, initialMockValue } from '../shared/runtime-evaluator.js'
@@ -28,6 +29,7 @@ import { runtimeHrefWithMetrics } from '../shared/runtime-metrics-option.js'
 import { validationSummary } from '../shared/validation-diagnostics.js'
 import { ValidationConsole } from './platform/ValidationConsole.jsx'
 import { AuthScreen } from './platform/AuthScreen.jsx'
+import { RuntimeDeploymentDialog } from './platform/RuntimeDeploymentDialog.jsx'
 import { isDesktopApp, openApplicationRoute, resolveDesignAsset } from './platform/desktop.js'
 import { InfoPopover, InfoPopoverIntro, InfoPopoverSection } from './platform/InfoPopover.jsx'
 import { DEFAULT_OUTPUT_TARGET, IOT_DASHBOARD_PROJECT_TYPE, PROJECT_TYPES, SCADA_PROJECT_TYPE, WINCC_TEMPLATE_COMPONENT_TYPES, WINCC_OUTPUT_TARGET, isIotDashboardProject, projectOutputTarget, projectRequiresSchematicAsset, projectTypeMetadata, projectTypeOf, winccTemplateSchema } from '../shared/project-type.js'
@@ -37,12 +39,29 @@ import { MarkupWorkspace } from './platform/MarkupWorkspace.jsx'
 
 const makeId = prefix => `${prefix}_${globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)}`
 const recoveryKey = projectId => `scamatic.recovery.${projectId}`
+const builderProjectKey = 'scamatic.builder.open-project'
 const sidebarLayoutKey = 'scamatic.builder.sidebar-widths'
 const designElementAccept = '.png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml'
 const SIDEBAR_LIMITS = Object.freeze({
   left: { min: 260, max: 650 },
   right: { min: 280, max: 700 },
 })
+
+function readBuilderProject() {
+  try {
+    const stored = JSON.parse(globalThis.sessionStorage?.getItem(builderProjectKey) || 'null')
+    const { userId, workspaceId, projectId } = stored || {}
+    if ([userId, workspaceId, projectId].every(id => typeof id === 'string' && id)) return { userId, workspaceId, projectId }
+  } catch { /* Session storage may be unavailable. */ }
+  return null
+}
+
+function rememberBuilderProject(selection) {
+  try {
+    if (selection) globalThis.sessionStorage?.setItem(builderProjectKey, JSON.stringify(selection))
+    else globalThis.sessionStorage?.removeItem(builderProjectKey)
+  } catch { /* Session storage may be unavailable. */ }
+}
 
 function initialSidebarWidths() {
   try {
@@ -80,10 +99,11 @@ function placeMarkupLayer(component, position, { breakpoint, canvas }, schema) {
 
 export default function BuilderPlatform() {
   const [session, setSession] = useState({ loading: true, user: null })
+  const { user } = session
   const [projects, setProjects] = useState([])
   const [currentProject, setCurrentProject] = useState(null)
   const editor = useEditorHistory(null)
-  const draft = editor.value
+  const { value: draft, replace: replaceDraft } = editor
   const draftRef = useRef(draft)
   const clipboardRef = useRef([])
   const savingRef = useRef(null)
@@ -91,6 +111,8 @@ export default function BuilderPlatform() {
   const sidebarWidthsRef = useRef(null)
   const sidebarResizeCleanupRef = useRef(null)
   const projectOpenRef = useRef(null)
+  const [resume, setResume] = useState(readBuilderProject)
+  const resumeRequestRef = useRef(resume)
   const [sidebarWidths, setSidebarWidths] = useState(initialSidebarWidths)
   const [revision, setRevision] = useState(null)
   const [svg, setSvg] = useState(null)
@@ -121,6 +143,7 @@ export default function BuilderPlatform() {
   const [versions, setVersions] = useState([])
   const [auditEvents, setAuditEvents] = useState([])
   const [flowImportOpen, setFlowImportOpen] = useState(false)
+  const [runtimeDeploymentOpen, setRuntimeDeploymentOpen] = useState(false)
   const [validationConsoleOpen, setValidationConsoleOpen] = useState(false)
   const [validationConsoleMinimized, setValidationConsoleMinimized] = useState(false)
   const [validationConsoleSource, setValidationConsoleSource] = useState(null)
@@ -156,11 +179,12 @@ export default function BuilderPlatform() {
     if (event.button !== 0) return
     event.preventDefault()
     sidebarResizeCleanupRef.current?.()
+    const scale = event.currentTarget.currentCSSZoom || Number.parseFloat(getComputedStyle(document.body).zoom) || 1
     const startX = event.clientX
     const startWidth = sidebarWidthsRef.current?.[side] || SIDEBAR_LIMITS[side].min
     const move = moveEvent => {
       const delta = side === 'left' ? moveEvent.clientX - startX : startX - moveEvent.clientX
-      updateSidebarWidth(side, startWidth + delta)
+      updateSidebarWidth(side, startWidth + delta / scale)
     }
     const cleanup = () => {
       window.removeEventListener('pointermove', move)
@@ -196,31 +220,50 @@ export default function BuilderPlatform() {
     updateSidebarWidth(side, next, true)
   }, [updateSidebarWidth])
 
-  const loadSession = useCallback(async () => {
+  const loadSession = useCallback(async (signal) => {
     try {
-      const data = await apiRequest('/api/auth')
-      setSession({ loading: false, user: data.user })
+      const data = await apiRequest('/api/auth', { signal })
+      if (!signal?.aborted) setSession({ loading: false, user: data.user })
     } catch {
-      setSession({ loading: false, user: null })
+      if (!signal?.aborted) setSession({ loading: false, user: null })
     }
   }, [])
-  useEffect(() => { loadSession() }, [loadSession])
-
-  const loadProjects = useCallback(async () => {
-    const data = await apiRequest('/api/projects')
-    setProjects(data.projects)
-  }, [])
   useEffect(() => {
-    if (session.user) loadProjects().catch(error => setNotice({ type: 'error', text: error.message }))
-  }, [session.user, loadProjects])
+    const controller = new AbortController()
+    loadSession(controller.signal)
+    return () => controller.abort()
+  }, [loadSession])
 
-  const openProject = async project => {
+  const loadProjects = useCallback(async (signal) => {
+    const data = await apiRequest('/api/projects', { signal })
+    if (!signal?.aborted) setProjects(data.projects)
+    return data.projects
+  }, [])
+
+  const canReadAudit = user?.capabilities?.includes('audit.read')
+  const loadGovernance = useCallback(async (projectId, signal = projectOpenRef.current?.signal) => {
+    const [versionData, auditData] = await Promise.all([
+      apiRequest(`/api/versions?projectId=${encodeURIComponent(projectId)}`, { signal }),
+      canReadAudit
+        ? apiRequest(`/api/audit?projectId=${encodeURIComponent(projectId)}&limit=12`, { signal })
+        : Promise.resolve({ events: [] }),
+    ])
+    if (signal?.aborted) return
+    setVersions(versionData.versions || [])
+    setAuditEvents(auditData.events || [])
+  }, [canReadAudit])
+
+  const openProject = useCallback(async (project, { restoring = false, startupSignal } = {}) => {
+    if (startupSignal?.aborted) return
     projectOpenRef.current?.abort()
     const controller = new AbortController()
     projectOpenRef.current = controller
     const { signal } = controller
+    const cancel = () => controller.abort()
+    startupSignal?.addEventListener('abort', cancel, { once: true })
     setOpeningProject(project)
     setNotice(null)
+    if (restoring) setResume(previous => previous && { ...previous, error: null, showPin: false })
     try {
       const data = await apiRequest(`/api/draft?projectId=${encodeURIComponent(project.id)}`, { signal })
       if (signal.aborted) return
@@ -236,8 +279,11 @@ export default function BuilderPlatform() {
         }
       } catch { /* Project recovery is optional when local storage is unavailable. */ }
 
+      rememberBuilderProject({ userId: user.id, workspaceId: user.workspaceId, projectId: project.id })
+      resumeRequestRef.current = null
+      setResume(null)
       setCurrentProject(project)
-      editor.replace(schema)
+      replaceDraft(schema)
       setRevision(data.revision)
       setSvg(data.svg)
       setDesignAssets(desktop ? Object.fromEntries(Object.entries(assets).map(([id, asset]) => [id, { ...asset, src: null, loading: true }])) : assets)
@@ -260,24 +306,47 @@ export default function BuilderPlatform() {
       }
       loadGovernance(project.id, signal).catch(() => { })
     } catch (error) {
-      if (!signal.aborted) setNotice({ type: 'error', text: error.message, details: validationNoticeDetails(error.issues) })
+      if (signal.aborted) return
+      if (restoring) {
+        const locked = error.code === 'PROJECT_LOCKED'
+        setResume(previous => previous && { ...previous, error: error.message, lockedProject: locked ? project : null, showPin: locked })
+      } else {
+        setNotice({ type: 'error', text: error.message, details: validationNoticeDetails(error.issues) })
+      }
     } finally {
+      startupSignal?.removeEventListener('abort', cancel)
       if (projectOpenRef.current === controller) setOpeningProject(null)
     }
-  }
+  }, [user, replaceDraft, loadGovernance])
 
-  const loadGovernance = async (projectId, signal = projectOpenRef.current?.signal) => {
-    const canReadAudit = session.user?.capabilities?.includes('audit.read')
-    const [versionData, auditData] = await Promise.all([
-      apiRequest(`/api/versions?projectId=${encodeURIComponent(projectId)}`, { signal }),
-      canReadAudit
-        ? apiRequest(`/api/audit?projectId=${encodeURIComponent(projectId)}&limit=12`, { signal })
-        : Promise.resolve({ events: [] }),
-    ])
-    if (signal?.aborted) return
-    setVersions(versionData.versions || [])
-    setAuditEvents(auditData.events || [])
-  }
+  useEffect(() => {
+    if (!user) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const selection = resumeRequestRef.current
+    const matchesSession = selection?.userId === user.id && selection?.workspaceId === user.workspaceId
+    if (selection && !matchesSession) {
+      rememberBuilderProject(null)
+      resumeRequestRef.current = null
+      setResume(null)
+    }
+    loadProjects(signal).then(available => {
+      if (signal.aborted || !selection || resumeRequestRef.current !== selection) return
+      const project = user.capabilities?.includes('builder.read') && available.find(item => item.id === selection.projectId)
+      if (!project) {
+        setResume({ ...selection, error: 'This project is no longer available to open in Builder.' })
+      } else if (project.security?.pinEnabled && !project.security.unlocked) {
+        setResume({ ...selection, lockedProject: project, showPin: true })
+      } else {
+        return openProject(project, { restoring: true, startupSignal: signal })
+      }
+    }).catch(error => {
+      if (signal.aborted) return
+      if (selection && resumeRequestRef.current === selection) setResume({ ...selection, error: error.message })
+      else setNotice({ type: 'error', text: error.message })
+    })
+    return () => controller.abort()
+  }, [user, loadProjects, openProject])
 
   const changeDraft = useCallback((updater, { transient = false } = {}) => {
     if (transient) editor.mutate(updater)
@@ -730,7 +799,24 @@ export default function BuilderPlatform() {
     await logout().catch(() => { })
     setSession({ loading: false, user: null })
   }
-  const closeProject = () => { projectOpenRef.current?.abort(); setOpeningProject(null); setMarkupTool(null); setPreview(false); setCurrentProject(null); editor.replace(null); setSelectedIds([]); setDesignAssets({}); setFlowImportOpen(false); setValidationConsoleOpen(false); setValidationConsoleSource(null); setDashboardBreakpoint('desktop') }
+  const closeProject = () => {
+    projectOpenRef.current?.abort()
+    rememberBuilderProject(null)
+    resumeRequestRef.current = null
+    setResume(null)
+    setOpeningProject(null)
+    setMarkupTool(null)
+    setPreview(false)
+    setCurrentProject(null)
+    replaceDraft(null)
+    setSelectedIds([])
+    setDesignAssets({})
+    setFlowImportOpen(false)
+    setRuntimeDeploymentOpen(false)
+    setValidationConsoleOpen(false)
+    setValidationConsoleSource(null)
+    setDashboardBreakpoint('desktop')
+  }
 
   const resetDashboardBreakpoint = useCallback(() => {
     if (!['tablet', 'mobile'].includes(dashboardBreakpoint)) return
@@ -786,15 +872,13 @@ export default function BuilderPlatform() {
   }
 
   const exportHostedRuntime = async target => {
-    setBusy(true)
-    setNotice({ type: 'info', text: `Preparing published ${activeProjectTypeMetadata.label} runtime package…` })
-    try {
-      const result = await apiRequest('/api/runtime-export', { method: 'POST', body: JSON.stringify({ projectId: currentProject.id, target }) })
-      downloadExportArchive(result)
-      setNotice({ type: 'success', text: `Published v${result.sourceVersion} exported for ${target === 'node' ? 'Node / Railway' : 'Vercel'} · ${result.policy === 'simulation' ? 'internal simulation' : 'monitor-only trial'}. Configure the target using DEPLOY.md in the ZIP.` })
-    } catch (error) {
-      setNotice({ type: 'error', text: error.message, details: validationNoticeDetails(error.issues || []) })
-    } finally { setBusy(false) }
+    const result = await apiRequest('/api/runtime-export', {
+      method: 'POST',
+      signal: projectOpenRef.current?.signal,
+      body: JSON.stringify({ projectId: currentProject.id, target }),
+    })
+    downloadExportArchive(result)
+    return result
   }
 
   const exportWincc = async () => {
@@ -821,6 +905,31 @@ export default function BuilderPlatform() {
 
   if (session.loading) return <CenteredState title="Loading session…" />
   if (!session.user) return <AuthScreen onAuthenticated={loadSession} />
+  if (resume) {
+    const { lockedProject, showPin, error } = resume
+    const openUnlocked = () => openProject({ ...lockedProject, security: { ...lockedProject.security, unlocked: true } }, { restoring: true })
+    return (
+      <div className="sb-centered-state sb-builder-resume">
+        <BuilderBackButton onClick={closeProject} />
+        {openingProject || (!lockedProject && !error) ? <><span className="sb-spinner" /><p>Reopening project…</p></> : (
+          <>
+            <p role={error ? 'alert' : undefined}>{lockedProject ? 'Unlock the project to continue in Builder.' : error}</p>
+            {lockedProject && <button type="button" onClick={() => setResume(previous => ({ ...previous, showPin: true }))}>Unlock project</button>}
+          </>
+        )}
+        {lockedProject && showPin && (
+          <ProjectPinModal
+            project={lockedProject}
+            mode="unlock"
+            canRecover={user.capabilities?.includes('project.manage')}
+            onClose={() => setResume(previous => ({ ...previous, showPin: false }))}
+            onUnlocked={openUnlocked}
+            onRecovered={openUnlocked}
+          />
+        )}
+      </div>
+    )
+  }
   if (!currentProject || !draft) return <ProjectHome user={session.user} projects={projects} busy={busy || Boolean(openingProject)} openingProject={openingProject} onOpen={openProject} onCreated={project => { setProjects(previous => [project, ...previous.filter(item => item.id !== project.id)]); return openProject(project) }} onProjectsChanged={loadProjects} onProjectUpdated={updatedProject => setProjects(previous => previous.map(project => project.id === updatedProject.id ? updatedProject : project))} onNotice={setNotice} onSwitchWorkspace={handleWorkspaceSwitch} onLogout={handleLogout} notice={notice} />
 
   if (preview) {
@@ -855,10 +964,7 @@ export default function BuilderPlatform() {
     <div className={`sb-app ${markupActive ? 'is-markup-workspace' : `mode-${activeProjectType}`}`}>
       <header className="sb-topbar">
         <nav className="sb-header-menus" aria-label="Builder navigation and menus">
-          {!markupActive && <button type="button" className="sb-brand" onClick={closeProject} aria-label="Kembali ke daftar proyek" title="Kembali ke daftar proyek">
-            <img className="sb-brand-logo" src="/logo-sb.png" alt="" aria-hidden="true" />
-            <span className="sb-brand-name">SB</span>
-          </button>}
+          {!markupActive && <BuilderBackButton onClick={closeProject} />}
           <FileMenu
             key={markupActive ? 'markup-file' : 'builder-file'}
             markupWorkspace={markupActive}
@@ -881,7 +987,7 @@ export default function BuilderPlatform() {
             nodeRedFlowEnabled={!iotDashboard && !winccProject}
             canExportRuntime={!winccProject && session.user.capabilities?.includes('project.manage')}
             exportRuntimeDisabled={!currentProject.activeVersionId}
-            onExportRuntime={exportHostedRuntime}
+            onOpenRuntimeDeployment={() => setRuntimeDeploymentOpen(true)}
             onExportWincc={winccProject && session.user.capabilities?.includes('project.manage') ? exportWincc : undefined}
           />
           <EditMenu
@@ -962,7 +1068,7 @@ export default function BuilderPlatform() {
           </Panel>
           {!winccProject && <>
           <Panel title={iotDashboard ? 'ThingsBoard data' : 'Data sources'} description={iotDashboard ? `${draft.dataSources.length} sources · Direct runtime connection` : `${draft.dataSources.length} sources · Connectors and configuration`} collapsible defaultOpen={false} storageKey={`scamatic.panel.sources.${currentProject.id}`}><ConnectorManager projectId={currentProject.id} schema={draft} onSchemaChange={changeDraft} canConfigure={session.user.capabilities?.includes('source.configure')} canRotateSecret={session.user.capabilities?.includes('secret.rotate')} draftDirty={dirty} directThingsBoard={iotDashboard} onNotice={setNotice} /></Panel>
-          {session.user.capabilities?.includes('chart-storage.manage') && <Panel title="Chart storage" description="Isolated MongoDB · Encrypted workspace configuration" collapsible defaultOpen={false} storageKey={`scamatic.panel.chart-storage.${session.user.workspaceId}`}><ChartStorageManager onNotice={setNotice} /></Panel>}
+          {session.user.capabilities?.includes('chart-storage.manage') && <ChartStorageManager workspaceId={session.user.workspaceId} onNotice={setNotice} />}
           <Panel title="Tags & simulation" description={`${draft.tags.length} tags · ${profile.label} · Bindings and simulation`} collapsible defaultOpen={false} storageKey={`scamatic.panel.tags.${currentProject.id}`}>
             <div className="sb-tags-simulation-layout">
               <RuntimeProfileSelector value={profile.id} onChange={changeRuntimeProfile} />
@@ -1022,6 +1128,7 @@ export default function BuilderPlatform() {
         setFlowImportOpen(false)
         setNotice({ type: 'success', text: `Flow imported: ${plan.stats.tagsCreated} new tags and ${plan.stats.componentsCreated} new components. Reused items were not duplicated.` })
       }} />}
+      {runtimeDeploymentOpen && <RuntimeDeploymentDialog projectName={currentProject.name} onExport={exportHostedRuntime} onClose={() => setRuntimeDeploymentOpen(false)} />}
       <ValidationConsole
         open={validationConsoleOpen}
         minimized={validationConsoleMinimized}
@@ -1084,7 +1191,7 @@ function DashboardBreakpointChoices({ value, schema, onChange, disabled }) {
     const item = dashboardBreakpointMetadata(breakpoint)
     const width = schema.project.dashboardLayout?.breakpoints?.[breakpoint]?.width || item.width
     const selected = value === breakpoint
-    return <button type="button" key={breakpoint} className={`sb-dashboard-breakpoint-option ${selected ? 'is-active' : ''}`} role="menuitemradio" aria-checked={selected} disabled={disabled} onClick={() => onChange(breakpoint)}><span><strong>{item.label}</strong><small>{width}px canvas</small></span>{selected && <img className="sb-check-icon" src="/check.svg" alt="" />}</button>
+    return <button type="button" key={breakpoint} className={`sb-dashboard-breakpoint-option ${selected ? 'is-active' : ''}`} role="menuitemradio" aria-checked={selected} disabled={disabled} onClick={() => onChange(breakpoint)}><span><strong>{item.label}</strong><small>{width}px canvas</small></span>{selected && <span className="sb-check-icon" aria-hidden="true" />}</button>
   })
 }
 
@@ -1122,7 +1229,7 @@ function downloadExportArchive({ contentBase64, fileName }) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-function FileMenu({ markupWorkspace, autoSave, onAutoSaveChange, dirty, revision, lastSavedAt, busy, onSave, onSaveBack, onPreview, canImportFlow, onImportFlow, exportFlowDisabled, onExportFlow, canPublish, onPublish, runtimeHref, nodeRedFlowEnabled = true, canExportRuntime = false, exportRuntimeDisabled = true, onExportRuntime, onExportWincc }) {
+function FileMenu({ markupWorkspace, autoSave, onAutoSaveChange, dirty, revision, lastSavedAt, busy, onSave, onSaveBack, onPreview, canImportFlow, onImportFlow, exportFlowDisabled, onExportFlow, canPublish, onPublish, runtimeHref, nodeRedFlowEnabled = true, canExportRuntime = false, exportRuntimeDisabled = true, onOpenRuntimeDeployment, onExportWincc }) {
   const [open, setOpen] = useState(false)
   const [runtimePromptOpen, setRuntimePromptOpen] = useState(false)
   const rootRef = useRef(null)
@@ -1195,9 +1302,7 @@ function FileMenu({ markupWorkspace, autoSave, onAutoSaveChange, dirty, revision
           {onExportWincc && <ViewMenuItem label="Export WinCC package" value="Unified V21" disabled={busy} onClick={() => act(onExportWincc)} />}
           {canExportRuntime && <>
             <div className="sb-view-menu-divider" role="separator" />
-            <small className="sb-muted">Published version · runtime hosting</small>
-            <ViewMenuItem label="Export runtime · Node / Railway" disabled={busy || exportRuntimeDisabled} onClick={() => act(() => onExportRuntime('node'))} />
-            <ViewMenuItem label="Export runtime · Vercel" disabled={busy || exportRuntimeDisabled} onClick={() => act(() => onExportRuntime('vercel'))} />
+            <ViewMenuItem label="Deploy hosted runtime…" value={exportRuntimeDisabled ? 'Publish first' : undefined} disabled={busy || exportRuntimeDisabled} onClick={() => act(onOpenRuntimeDeployment)} />
           </>}
           {runtimeHref && (
             <div className="sb-runtime-file-entry" role="none">
@@ -1747,7 +1852,14 @@ function ProjectCard({ project, runtimeOnly = false, disabled, canManage, canDel
         {project.security?.pinEnabled && <span className={`sb-project-pin-state ${project.security.unlocked ? 'is-unlocked' : 'is-locked'}`}><i aria-hidden="true">{project.security.unlocked ? '◇' : '◆'}</i>{project.security.unlocked ? 'PIN unlocked' : 'PIN locked'}</span>}
         <em>{project.hiddenAt ? 'Hidden' : project.activeVersionId ? (runtimeOnly ? 'Open runtime' : 'Published') : runtimeOnly ? 'Awaiting publish' : 'Draft only'}</em>
       </button>
-      {(canManage || canDelete) && <button type="button" className="sb-project-card-menu-trigger" aria-label={`Actions for ${project.name}`} aria-haspopup="menu" aria-expanded={menuOpen} disabled={disabled} onClick={() => setMenuOpen(value => !value)}>•••</button>}
+      {(canManage || canDelete) && (
+        <button type="button" className="sb-project-card-menu-trigger" aria-label={`Actions for ${project.name}`} aria-haspopup="menu" aria-expanded={menuOpen} disabled={disabled} onClick={() => setMenuOpen(value => !value)}>
+          {/* Phosphor Dots Three. MIT license in public/phosphor-license.txt. */}
+          <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+            <path d="M140,128a12,12,0,1,1-12-12A12,12,0,0,1,140,128Zm56-12a12,12,0,1,0,12,12A12,12,0,0,0,196,116ZM60,116a12,12,0,1,0,12,12A12,12,0,0,0,60,116Z" />
+          </svg>
+        </button>
+      )}
       {menuOpen && <div className="sb-project-card-menu" role="menu">
         {canManage && <button type="button" role="menuitem" onClick={() => act('rename')}>Rename</button>}
         {canManage && <button type="button" role="menuitem" onClick={() => act(project.hiddenAt ? 'unhide' : 'hide')}>{project.hiddenAt ? 'Unhide' : 'Hide'}</button>}
@@ -1950,7 +2062,7 @@ function MemberAdminModal({ projects, onClose }) {
             <div className="sb-project-assignment-list">{projects.map(project => {
               const projectId = String(project.id)
               const selected = editingMember.projectIds.includes(projectId)
-              return <label className={`sb-project-assignment ${selected ? 'is-selected' : ''}`} key={project.id}><input type="checkbox" checked={selected} onChange={() => toggleEditedProject(projectId)} disabled={editBusy} /><span className="sb-project-assignment-icon" aria-hidden="true"><img src="/logo-sb.png" alt="" /></span><span><strong>{project.name}</strong><small>/{project.slug}</small></span><i>{selected ? <img className="sb-check-icon" src="/check.svg" alt="" /> : '+'}</i></label>
+              return <label className={`sb-project-assignment ${selected ? 'is-selected' : ''}`} key={project.id}><input type="checkbox" checked={selected} onChange={() => toggleEditedProject(projectId)} disabled={editBusy} /><span className="sb-project-assignment-icon" aria-hidden="true"><img src="/logo-sb.png" alt="" /></span><span><strong>{project.name}</strong><small>/{project.slug}</small></span><i>{selected ? <span className="sb-check-icon" aria-hidden="true" /> : '+'}</i></label>
             })}{projects.length === 0 && <p className="sb-member-empty">Create a project before assigning runtime access.</p>}</div>
             {editError && <div className="sb-form-error" role="alert">{editError}</div>}
             <footer className="sb-member-access-editor-footer"><p>Saving replaces the current assignment and closes the member's active sessions, so removed access cannot remain open.</p><button type="submit" className="primary" disabled={editBusy}>{editBusy ? 'Saving…' : 'Save project access'}</button></footer>
@@ -1964,7 +2076,7 @@ function MemberAdminModal({ projects, onClose }) {
             <div className="sb-member-fields">
               <label>Email address<span className="sb-field-help">Checked before submission</span><input type="email" autoComplete="off" maxLength="120" placeholder="name@company.com" value={form.email} onChange={event => setEmail(event.target.value)} required /></label>
               <label>Display name<span className="sb-field-help">{existingAccount ? 'Existing account identity' : 'Operator-facing identity'}</span><input autoComplete="off" maxLength="100" placeholder={existingAccount ? '' : 'e.g. Shift Supervisor'} value={form.displayName} onChange={event => setForm(previous => ({ ...previous, displayName: event.target.value }))} readOnly={existingAccount} disabled={!newAccount && !existingAccount} required={newAccount} /></label>
-              <div className={`sb-account-check state-${accountCheck.state}`} role="status" aria-live="polite"><span aria-hidden="true">{accountCheck.state === 'checking' ? '…' : accountCheck.available ? <img className="sb-check-icon" src="/check.svg" alt="" /> : accountCheck.state === 'idle' ? '?' : '!'}</span><div><strong>{accountCheck.state === 'idle' ? 'Enter an email to verify the account' : accountCheck.state === 'checking' ? 'Checking account availability…' : accountCheck.message}</strong>{existingAccount && <small>Password and profile remain owned by the existing account.</small>}{newAccount && <small>A temporary password is required for the first sign-in.</small>}</div></div>
+              <div className={`sb-account-check state-${accountCheck.state}`} role="status" aria-live="polite"><span className={accountCheck.available ? 'sb-check-icon' : undefined} aria-hidden="true">{accountCheck.available ? null : accountCheck.state === 'checking' ? '…' : accountCheck.state === 'idle' ? '?' : '!'}</span><div><strong>{accountCheck.state === 'idle' ? 'Enter an email to verify the account' : accountCheck.state === 'checking' ? 'Checking account availability…' : accountCheck.message}</strong>{existingAccount && <small>Password and profile remain owned by the existing account.</small>}{newAccount && <small>A temporary password is required for the first sign-in.</small>}</div></div>
               {newAccount ? <label>Temporary password<span className="sb-field-help">10–256 characters</span><input type="password" autoComplete="new-password" minLength="10" maxLength="256" placeholder="Enter a temporary password" value={form.password} onChange={event => setForm(previous => ({ ...previous, password: event.target.value }))} required /></label> : <div className="sb-existing-credentials"><div><strong>{existingAccount ? 'Existing credentials preserved' : 'Credentials pending email check'}</strong>{existingAccount && <small>The user signs in with their current password or Google account.</small>}</div></div>}
               <label>Workspace role<span className="sb-field-help">Defines capabilities and project scope</span><select value={form.role} onChange={event => setForm(previous => ({ ...previous, role: event.target.value, projectIds: [] }))}><option>ADMIN</option><option>EDITOR</option><option>OPERATOR</option><option>VIEWER</option></select></label>
               <div className="sb-role-summary"><span className={`sb-role-symbol role-${form.role.toLowerCase()}`}>{selectedRole.icon}</span><div><strong>{selectedRole.label}</strong>{selectedRole.summary && <p>{selectedRole.summary}</p>}<small>{selectedRole.scope}</small></div></div>
@@ -1972,7 +2084,7 @@ function MemberAdminModal({ projects, onClose }) {
 
             <div className="sb-member-scope">
               <div className="sb-scope-head"><div><span className="eyebrow">PROJECT SCOPE</span><h4>{['OPERATOR', 'VIEWER'].includes(form.role) ? 'Assigned projects' : 'Workspace coverage'}</h4></div>{['OPERATOR', 'VIEWER'].includes(form.role) && <span>{form.projectIds.length}/{projects.length}</span>}</div>
-              {['OPERATOR', 'VIEWER'].includes(form.role) ? <div className="sb-project-assignment-list">{projects.map(project => <label className={`sb-project-assignment ${form.projectIds.includes(project.id) ? 'is-selected' : ''}`} key={project.id}><input type="checkbox" checked={form.projectIds.includes(project.id)} onChange={() => toggleProject(project.id)} /><span className="sb-project-assignment-icon" aria-hidden="true"><img src="/logo-sb.png" alt="" /></span><span><strong>{project.name}</strong><small>/{project.slug}</small></span><i>{form.projectIds.includes(project.id) ? <img className="sb-check-icon" src="/check.svg" alt="" /> : '+'}</i></label>)}{projects.length === 0 && <p className="sb-member-empty">Create a project before assigning runtime access.</p>}</div> : <div className="sb-global-scope"><span aria-hidden="true">◇</span><strong>No project selection required</strong><p>{selectedRole.label} receives access to every project in this workspace according to its capability set.</p></div>}
+              {['OPERATOR', 'VIEWER'].includes(form.role) ? <div className="sb-project-assignment-list">{projects.map(project => <label className={`sb-project-assignment ${form.projectIds.includes(project.id) ? 'is-selected' : ''}`} key={project.id}><input type="checkbox" checked={form.projectIds.includes(project.id)} onChange={() => toggleProject(project.id)} /><span className="sb-project-assignment-icon" aria-hidden="true"><img src="/logo-sb.png" alt="" /></span><span><strong>{project.name}</strong><small>/{project.slug}</small></span><i>{form.projectIds.includes(project.id) ? <span className="sb-check-icon" aria-hidden="true" /> : '+'}</i></label>)}{projects.length === 0 && <p className="sb-member-empty">Create a project before assigning runtime access.</p>}</div> : <div className="sb-global-scope"><span aria-hidden="true">◇</span><strong>No project selection required</strong><p>{selectedRole.label} receives access to every project in this workspace according to its capability set.</p></div>}
             </div>
           </div>
           {success && <div className="sb-notice success" role="status">{success}</div>}
@@ -2195,7 +2307,7 @@ function VersionList({ versions, activeVersionId, canRestore, busy = false, onRe
       <div className="sb-version-card-summary">
         <div className="sb-version-heading"><strong>v{version.version}</strong>{description.kind === 'restore' && <b>RESTORED</b>}</div>
         <div className="sb-version-card-actions">
-          {active && <span className="sb-version-active-mark" role="img" aria-label="Active version" title="Active version" />}
+          {active && <span className="sb-check-icon sb-version-active-mark" role="img" aria-label="Active version" title="Active version" />}
           <InfoPopover className="sb-version-info" label={`Information for version ${version.version}`} title="Version information" align="end" surfaceRole="dialog" dismissOnAction>
             <InfoPopoverIntro>Published snapshot v{version.version} and its immutable history metadata.</InfoPopoverIntro>
             <InfoPopoverSection title="SNAPSHOT">{description.label}</InfoPopoverSection>
@@ -2220,7 +2332,7 @@ function ValidationPanel({ issues, onReview }) {
   const preview = [...issues].sort((left, right) => (left.severity === 'error' ? 0 : 1) - (right.severity === 'error' ? 0 : 1)).slice(0, 3)
   return <div className="sb-validation-panel-summary">
     <div className={`sb-validation-panel-result ${summary.errors ? 'error' : summary.warnings ? 'warning' : 'ok'}`}>
-      <span className={!summary.errors && !summary.warnings ? 'sb-validation-ok-mark' : ''} aria-hidden="true">{summary.errors ? '!' : summary.warnings ? <i className="sb-validation-warning-icon" /> : ''}</span>
+      <span className={!summary.errors && !summary.warnings ? 'sb-check-icon sb-validation-ok-mark' : ''} aria-hidden="true">{summary.errors ? '!' : summary.warnings ? <i className="sb-validation-warning-icon" /> : ''}</span>
       <div><strong>{summary.errors ? 'Publish blocked' : summary.warnings ? 'Ready with warnings' : 'Ready to publish'}</strong><small>{summary.errors} errors · {summary.warnings} warnings</small></div>
     </div>
     {preview.length > 0 && <ul className="sb-issue-list">{preview.map((issue, index) => <li key={`${issue.code}-${issue.path}-${index}`} className={issue.severity}><span>{issue.message}</span>{issue.path && <code>{issue.path}</code>}</li>)}</ul>}
@@ -2229,40 +2341,16 @@ function ValidationPanel({ issues, onReview }) {
   </div>
 }
 
-function Panel({ title, titleInfo = '', description, children, collapsible = false, expandable = false, defaultOpen = true, storageKey }) {
-  const [open, setOpen] = useState(() => {
-    if (!collapsible) return true
-    try {
-      const stored = storageKey && globalThis.localStorage?.getItem(storageKey)
-      return stored === null || stored === undefined ? defaultOpen : stored === 'open'
-    } catch {
-      return defaultOpen
-    }
-  })
-  const [expanded, setExpanded] = useState(false)
-
-  useEffect(() => {
-    if (!collapsible || !storageKey) return
-    try { globalThis.localStorage?.setItem(storageKey, open ? 'open' : 'closed') } catch { /* Storage can be unavailable in private contexts. */ }
-  }, [collapsible, open, storageKey])
-
-  if (!collapsible) return <section className="sb-panel"><h3>{title}</h3>{children}</section>
-  const toggleOpen = () => {
-    if (open) setExpanded(false)
-    setOpen(value => !value)
-  }
-  return <section className={`sb-panel sb-collapsible-panel ${open ? 'is-open' : 'is-closed'} ${expandable ? 'is-expandable' : ''} ${expanded ? 'is-floating' : ''}`}>
-    <div className={`sb-panel-heading ${titleInfo ? 'has-title-info' : ''}`} onClick={titleInfo ? event => {
-      if (event.target.closest?.('.sb-info-popover, .sb-panel-expand')) return
-      toggleOpen()
-    } : undefined}>
-      {titleInfo
-        ? <><div className="sb-panel-heading-copy"><button type="button" className="sb-panel-title-toggle" aria-expanded={open}><strong>{title}</strong></button>{description && <small>{description}</small>}</div><div className="sb-panel-heading-controls"><InfoPopover className="sb-panel-title-info" label={`Information about ${title}`} title={`${title} information`} align="end">{titleInfo}</InfoPopover><i className="sb-panel-chevron" aria-hidden="true" /></div></>
-        : <button type="button" className="sb-panel-toggle" aria-expanded={open} onClick={toggleOpen}><span><strong>{title}</strong>{description && <small>{description}</small>}</span><i aria-hidden="true" /></button>}
-      {expandable && open && <button type="button" className="sb-panel-expand" aria-label={expanded ? `Return ${title} to sidebar` : `Expand ${title} into floating window`} aria-pressed={expanded} title={expanded ? 'Return to sidebar' : 'Expand into floating window'} onClick={() => setExpanded(value => !value)}><span className="sb-panel-expand-icon" aria-hidden="true" /></button>}
-    </div>
-    <div className="sb-panel-body" hidden={!open}>{children}</div>
-  </section>
+function BuilderBackButton({ onClick }) {
+  return (
+    <button type="button" className="sb-builder-back" onClick={onClick} aria-label="Kembali ke daftar proyek" title="Kembali ke daftar proyek">
+      {/* Lucide Chevron Left. License in public/lucide-license.txt. */}
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="m15 18-6-6 6-6" />
+      </svg>
+    </button>
+  )
 }
+
 function CenteredState({ title }) { return <div className="sb-centered-state"><span className="sb-spinner" /><p>{title}</p></div> }
 function slugify(value) { return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80) }

@@ -1,7 +1,7 @@
 {
   "name": "nextporto-wtp-hmi",
   "private": true,
-  "version": "0.2.29",
+  "version": "0.2.37",
   "type": "module",
   "scripts": {
     "dev":          "concurrently -n vite,api -c cyan,yellow \"vite\" \"node server/index.js\"",
@@ -54,6 +54,7 @@
     "@tauri-apps/api": "2.11.1",
     "react":     "^18.3.1",
     "react-dom": "^18.3.1",
+    "serverless-http": "4.0.0",
     "ws":        "^8.18.0"
   },
   "devDependencies": {

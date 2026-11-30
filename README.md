@@ -61,7 +61,7 @@ The package includes the source SVGs and a mapping in `manifest.json`. The gener
 
 ## Runtime deployment
 
-For a SCADA Independent or IoT Dashboard project, publish a version and export it from **File → Export runtime · Node / Railway** or **File → Export runtime · Vercel**. The generated ZIP includes the published dashboard, its runtime API, and target-specific deployment instructions. Provision a dedicated transaction-capable MongoDB database and target credentials for the hosted environment. [Hosted runtime runbook](hosted-runtime/DEPLOY.md)
+For a SCADA Independent or IoT Dashboard project, publish a version and open **File → Deploy hosted runtime**. Export a package for regular Node.js hosting, Vercel, or Netlify. SCAMATIC Desktop on Windows can run the chosen CLI action in the extracted package folder after native confirmation. Provision a dedicated transaction-capable MongoDB database and target credentials for the hosted environment. [Hosted runtime runbook](hosted-runtime/DEPLOY.md)
 
 | Published profile | Hosted package behavior |
 | --- | --- |

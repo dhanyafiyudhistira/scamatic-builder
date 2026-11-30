@@ -9,22 +9,23 @@ const sourceFiles = [
   '../src/runtime/RuntimeApp.jsx',
 ]
 
-test('checklist controls and success indicators use the shared check.svg asset', async () => {
+test('checklist controls and success indicators use a neutral Lucide square-check-big', async () => {
   const [icon, css, ...sources] = await Promise.all([
     read('../public/check.svg'),
     read('../src/builder.css'),
     ...sourceFiles.map(read),
   ])
 
-  assert.match(icon, /<svg\b/)
-  assert.match(icon, /<path\b/)
-  assert.match(css, /input\[type="checkbox"\]::after\s*\{[\s\S]*?mask:\s*url\('\/check\.svg'\)/)
+  assert.match(icon, /<svg\b[^>]*stroke="currentColor"/)
+  assert.match(icon, /<path d="m9 11 3 3L22 4"/)
+  const maskRule = css.match(/input\[type="checkbox"\]::after,\s*\.sb-check-icon\s*\{([^}]+)\}/)?.[1]
+  assert.ok(maskRule)
+  assert.match(maskRule, /mask:\s*url\('\/check\.svg'\)/)
+  assert.doesNotMatch(maskRule, /--sb-success|filter:/)
   assert.match(css, /\.sb-tag-value-control input\[type="checkbox"\]:checked::after\s*\{[\s\S]*?mask:\s*url\('\/check\.svg'\)/)
-  const circularIndicatorRule = css.match(/\.sb-version-active-mark::before,\s*\.sb-validation-panel-result\.ok>\.sb-validation-ok-mark::before\s*\{([\s\S]*?)\}/)?.[1]
-  assert.ok(circularIndicatorRule)
-  assert.match(circularIndicatorRule, /mask:\s*url\('\/check\.svg'\)/)
-  assert.doesNotMatch(circularIndicatorRule, /border-(?:right|bottom)/)
-  assert.ok(sources.every(source => source.includes('src="/check.svg"')))
+  assert.match(sources[1], /className="sb-check-icon sb-version-active-mark"/)
+  assert.ok(sources.every(source => source.includes('sb-check-icon')))
+  assert.doesNotMatch(sources.join('\n'), /src="\/check\.svg"/)
   assert.doesNotMatch(sources.join('\n'), /[✓✔☑]/)
 })
 

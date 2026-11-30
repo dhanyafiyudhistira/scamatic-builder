@@ -90,7 +90,7 @@ test('commissioning writes protected machine configuration and verifies readines
   assert.match(service, /valid_master_key/)
 })
 
-test('desktop shell aligns compact branding with menus and enables native zoom shortcuts', async () => {
+test('desktop shell keeps a compact back button before menus and enables native zoom shortcuts', async () => {
   const [builder, styles, configuration, capability] = await Promise.all([
     read('../src/BuilderPlatform.jsx'),
     read('../src/builder.css'),
@@ -100,10 +100,14 @@ test('desktop shell aligns compact branding with menus and enables native zoom s
   const parsed = JSON.parse(configuration)
   const permissions = JSON.parse(capability).permissions
 
-  assert.match(builder, /className="sb-brand-name">SB<\/span>/)
-  assert.doesNotMatch(builder, /className="sb-brand-name">SCAMATIC/)
-  assert.match(builder, /<nav className="sb-header-menus"[\s\S]*?<button[^>]*className="sb-brand"[\s\S]*?<FileMenu/)
-  assert.match(styles, /\.sb-brand\s*\{[\s\S]*?min-width:\s*92px;[\s\S]*?width:\s*92px;[\s\S]*?height:\s*35px;/)
+  const navigation = builder.slice(builder.indexOf('<nav className="sb-header-menus"'), builder.indexOf('<FileMenu'))
+  const backButton = builder.slice(builder.indexOf('function BuilderBackButton'), builder.indexOf('function CenteredState'))
+  assert.match(navigation, /<BuilderBackButton onClick=\{closeProject\}/)
+  assert.match(backButton, /<button[^>]*className="sb-builder-back"[^>]*onClick=\{onClick\}[^>]*aria-label="Kembali ke daftar proyek"[^>]*>[\s\S]*?<svg/)
+  assert.doesNotMatch(navigation, /logo-sb\.png/)
+  assert.match(backButton, /<path d="m15 18-6-6 6-6"/)
+  assert.match(styles, /\.sb-builder-back\s*\{[^}]*width:\s*36px;[^}]*height:\s*35px;/)
+  assert.match(styles, /\.sb-builder-back\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;/)
   assert.match(styles, /\.sb-header-menus\s*\{[\s\S]*?gap:\s*5px;/)
   assert.match(styles, /\.sb-project-title\s*\{[\s\S]*?left:\s*50%;[\s\S]*?justify-content:\s*center;[\s\S]*?transform:\s*translate\(-50%,\s*-50%\);/)
   assert.doesNotMatch(styles, /@media \(max-width: 1400px\)\s*\{[\s\S]*?\.sb-project-title\s*\{[^}]*position:\s*static/)

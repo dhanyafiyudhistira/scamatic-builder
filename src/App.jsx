@@ -2795,6 +2795,8 @@ function ScadaControlPanel({ telemetry = {}, sendRpc = () => false, mode = 'deck
                 <button
                   key={btn.rpc}
                   type="button"
+                  className="legacy-command-button"
+                  data-held={isHeld}
                   onMouseDown={(e) => { e.preventDefault(); handlePress(btn) }}
                   onMouseUp={() => handleRelease(btn)}
                   onMouseLeave={() => handleRelease(btn)}
@@ -2803,18 +2805,12 @@ function ScadaControlPanel({ telemetry = {}, sendRpc = () => false, mode = 'deck
                   onContextMenu={(e) => e.preventDefault()}
                   title={`RPC: ${btn.rpc} (push button: press=true, release=false)`}
                   style={{
+                    '--legacy-command-color': btn.color,
                     padding: '8px 18px',
                     fontSize: '.78rem',
                     fontWeight: 800,
                     letterSpacing: '0.6px',
-                    border: '2px solid #09090b',
-                    background: btn.color,
-                    color: '#09090b',
-                    cursor: 'pointer',
-                    userSelect: 'none',
-                    transform: isHeld ? 'translate(2px, 2px)' : 'none',
-                    boxShadow: isHeld ? '1px 1px 0 #09090b' : '3px 3px 0 #09090b',
-                    transition: 'transform 30ms linear, box-shadow 30ms linear'
+                    userSelect: 'none'
                   }}
                 >
                   {btn.label}
@@ -2908,11 +2904,7 @@ function TuningPopup({ tag, mode = 'deck-user', telemetry = {}, sendRpc = () => 
           </div>
           <button
             onClick={onClose}
-            style={{
-              background: 'transparent', color: '#1f2937', border: 'none',
-              fontSize: '1.1rem', cursor: 'pointer', lineHeight: 1,
-              textShadow: '0 1px 0 #ecedef', fontWeight: 800
-            }}
+            style={{ padding: '3px 6px', fontSize: '1.1rem', lineHeight: 1, fontWeight: 800 }}
             aria-label="Close"
           >✕</button>
         </div>
@@ -2974,7 +2966,7 @@ function TuningPopup({ tag, mode = 'deck-user', telemetry = {}, sendRpc = () => 
           <span style={{ fontSize: '.78rem', color: '#1f2937', fontWeight: 800, minWidth: 22, textShadow: '0 1px 0 #ecedef' }}>{t.unit}</span>
         </div>
 
-        {/* Actions — APPLY = brushed-silver button; sync = transparent */}
+        {/* Actions */}
         <div style={{ display: 'flex', gap: 8, marginTop: 12, alignItems: 'center' }}>
           <button
             type="button"
@@ -2982,14 +2974,8 @@ function TuningPopup({ tag, mode = 'deck-user', telemetry = {}, sendRpc = () => 
             disabled={status === 'pending'}
             style={{
               padding: '6px 16px', fontSize: '.74rem', fontWeight: 800,
-              letterSpacing: '0.5px', border: '2px solid #09090b',
-              background: dirty
-                ? 'linear-gradient(180deg, #ecedef 0%, #b3b6ba 55%, #8e9197 100%)'
-                : 'linear-gradient(180deg, #8e9197 0%, #5d6066 100%)',
-              color: '#09090b',
-              textShadow: dirty ? '0 1px 0 #ecedef' : 'none',
-              cursor: status === 'pending' ? 'wait' : 'pointer',
-              boxShadow: '2px 2px 0 #09090b, inset 0 1px 0 #ecedef'
+              letterSpacing: '0.5px',
+              borderColor: dirty ? 'var(--sb-accent)' : 'var(--sb-control-edge)'
             }}
           >
             {status === 'pending' ? 'SENDING…' : 'APPLY'}
@@ -2998,14 +2984,11 @@ function TuningPopup({ tag, mode = 'deck-user', telemetry = {}, sendRpc = () => 
             type="button"
             onClick={handleSyncToLive}
             style={{
-              padding: '5px 10px', fontSize: '.68rem', fontWeight: 700,
-              background: 'rgba(255,255,255,0.25)', color: '#1f2937',
-              border: '1px solid #6f7278', cursor: 'pointer',
-              textShadow: '0 1px 0 #ecedef'
+              padding: '5px 10px', fontSize: '.68rem', fontWeight: 700
             }}
           >↺ sync LIVE</button>
           <span style={{ marginLeft: 'auto', fontSize: '.68rem', fontWeight: 700, textShadow: '0 1px 0 #ecedef' }}>
-            {status === 'ok' && <span className="sb-inline-check-status" style={{ color: '#0f172a' }}><img className="sb-check-icon" src="/check.svg" alt="" /> sent</span>}
+            {status === 'ok' && <span className="sb-inline-check-status" style={{ color: '#0f172a' }}><span className="sb-check-icon" aria-hidden="true" /> sent</span>}
             {status === 'err' && <span style={{ color: '#7f1d1d' }}>✗ failed</span>}
             {!status && dirty && <span style={{ color: '#1f2937' }}>● draft ≠ LIVE</span>}
           </span>
@@ -3337,26 +3320,17 @@ export default function App() {
                     <button
                       style={{
                         padding: '6px 16px',
-                        background: 'rgba(255,255,255,0.25)',
-                        border: '1px solid #6f7278',
-                        color: '#1f2937',
                         fontWeight: 700,
-                        letterSpacing: '0.3px',
-                        textShadow: '0 1px 0 #ecedef',
-                        cursor: 'pointer'
+                        letterSpacing: '0.3px'
                       }}
                       onClick={() => setTbConfig({ ...tbInput })}>Connect</button>
                     <button
                       style={{
                         padding: '6px 16px',
-                        background: '#0b0e13',
-                        border: '1px solid #1f2533',
-                        color: '#06b6d4',
+                        borderColor: 'var(--sb-accent)',
                         fontWeight: 700,
                         fontFamily: 'monospace',
-                        letterSpacing: '0.3px',
-                        cursor: saving ? 'wait' : 'pointer',
-                        opacity: saving ? 0.7 : 1
+                        letterSpacing: '0.3px'
                       }}
                       onClick={handleSaveSettings} disabled={saving}>
                       {saving ? 'Saving…' : '💾 Save Settings'}
@@ -3367,7 +3341,7 @@ export default function App() {
                         fontWeight: 700,
                         color: saveMsg.startsWith('Saved') ? '#16a34a' : '#b91c1c',
                         textShadow: '0 1px 0 #ecedef'
-                      }} className="sb-inline-check-status">{saveMsg.startsWith('Saved') && <img className="sb-check-icon" src="/check.svg" alt="" />}{saveMsg}</span>
+                      }} className="sb-inline-check-status">{saveMsg.startsWith('Saved') && <span className="sb-check-icon" aria-hidden="true" />}{saveMsg}</span>
                     )}
                   </div>
                 </div>

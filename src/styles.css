@@ -25,9 +25,28 @@ body { font-family: Arial, sans-serif; background-color: #c0c0c0; }
   padding: 5px; gap: 5px; border-left: 2px solid #404040;
 }
 .panel-label { background-color: #b0b0b0; color: #fff; text-align: center; padding: 10px 0; font-weight: bold; font-size: .9rem; border: 1px solid #fff; }
+
+.shell button {
+  border: 1px solid var(--sb-control-edge);
+  border-radius: 4px;
+  background: var(--sb-control-fill);
+  color: var(--sb-control-text);
+}
+
+.shell button:not(:disabled) { cursor: pointer; }
+
+.shell .legacy-command-button {
+  border: 2px solid color-mix(in srgb, var(--legacy-command-color) 62%, var(--sb-control-edge));
+  background: color-mix(in srgb, var(--legacy-command-color) 16%, var(--sb-control-fill));
+}
+
+.shell .legacy-command-button[data-held="true"] {
+  --sb-control-fill: var(--sb-control-pressed);
+  --sb-control-edge: var(--sb-control-border-hover);
+}
+
 .menu-btn {
-  width: 100%; height: 50px; background-color: #a0a0a0; border: 2px solid #eee; border-right-color: #444; border-bottom-color: #444;
-  color: #000; cursor: pointer; font-size: .8rem; font-weight: bold; text-transform: uppercase;
+  width: 100%; height: 50px; font-size: .8rem; font-weight: bold; text-transform: uppercase;
 }
 
 .scada-placeholder-wrap {
@@ -51,8 +70,8 @@ body { font-family: Arial, sans-serif; background-color: #c0c0c0; }
   object-fit: contain;
 }
 
-.menu-btn.active { background-color: #d0d0d0; border: 2px inset #fff; color: #004c99; }
-.menu-btn.exit { margin-top: auto; background-color: #cc4444; color: #fff; border-color: #ff8888; }
+.shell .menu-btn.active { background-color: var(--sb-control-hover); border-color: var(--sb-accent); }
+.shell .menu-btn.exit { margin-top: auto; color: #ffb1b1; border-color: #ad696c; }
 
 .card {
   background: #d7d7d7; border: 2px solid #9a9a9a; box-shadow: inset 0 0 0 1px #f5f5f5;
@@ -83,9 +102,10 @@ body { font-family: Arial, sans-serif; background-color: #c0c0c0; }
 
 .settings-grid { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .setting-row { display: grid; grid-template-columns: 1fr 120px; align-items: center; gap: 10px; margin: 8px 0; }
-.setting-row input, .setting-row select, .trend-tools select, .trend-tools button {
+.setting-row input {
   border: 1px solid #666; background: #efefef; padding: 6px;
 }
+.setting-row select, .trend-tools select, .trend-tools button { padding: 6px; }
 
 /* ── Grey-metallic HMI theme ─────────────────────────────────────────────
    4-stop brushed-aluminium gradient + double-bevel inset. The 35/55 stops
@@ -119,8 +139,7 @@ body { font-family: Arial, sans-serif; background-color: #c0c0c0; }
   letter-spacing: 0.3px;
 }
 /* Inputs become "dark instrument" inset into the metal plate */
-.card-metallic .setting-row input,
-.card-metallic .setting-row select {
+.card-metallic .setting-row input {
   background: #0b0e13;
   border: 1px solid #1f2533;
   color: #d8d9da;
@@ -133,8 +152,7 @@ body { font-family: Arial, sans-serif; background-color: #c0c0c0; }
 .card-metallic .setting-row input::placeholder {
   color: #4a5568;
 }
-.card-metallic .setting-row input:focus,
-.card-metallic .setting-row select:focus {
+.card-metallic .setting-row input:focus {
   border-color: #06b6d4;
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6), 0 0 0 1px #06b6d4;
 }
@@ -152,7 +170,7 @@ body { font-family: Arial, sans-serif; background-color: #c0c0c0; }
   width: min(420px, 92vw); background: #e0e0e0; border: 2px solid #888; padding: 16px;
 }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
-.modal-actions button { padding: 8px 12px; border: 1px solid #666; }
+.modal-actions button { padding: 8px 12px; }
 
 @keyframes scada-pulse {
   from { opacity: 0.4; }

@@ -50,6 +50,7 @@ pub struct DesktopApiResponse {
 #[serde(rename_all = "camelCase")]
 pub struct DesktopInfo {
     pub desktop: bool,
+    pub runtime_deployment_terminal: bool,
     pub server_origin: String,
     pub api_transport: &'static str,
     pub runtime_transport: &'static str,
@@ -91,6 +92,7 @@ impl DesktopApi {
     pub fn info(&self) -> DesktopInfo {
         DesktopInfo {
             desktop: true,
+            runtime_deployment_terminal: cfg!(windows),
             server_origin: self.origin.origin().ascii_serialization(),
             api_transport: "rust-http",
             runtime_transport: "rust-websocket",

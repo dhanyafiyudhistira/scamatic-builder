@@ -1,48 +1,50 @@
-import { useEffect, useState } from 'react'
+import { useSyncExternalStore } from 'react'
 
 export const THEME_TONE_STORAGE_KEY = 'scamatic.theme-tone'
-export const THEME_TONES = ['cyan', 'grey']
+export const THEME_TONE_LABELS = {
+  matte: 'Dark Grey Matte',
+  skeuomorphic: 'Dark Skeuomorphic',
+}
+const THEME_TONE_EVENT = 'scamatic:theme-tone'
 
 export function normalizeThemeTone(value) {
-  return THEME_TONES.includes(value) ? value : 'cyan'
+  return value === 'skeuomorphic' || value === 'cyan' ? 'skeuomorphic' : 'matte'
 }
 
 export function initializeThemeTone() {
-  let stored = 'cyan'
-  try { stored = localStorage.getItem(THEME_TONE_STORAGE_KEY) || 'cyan' } catch { /* storage may be unavailable */ }
+  let stored
+  try { stored = localStorage.getItem(THEME_TONE_STORAGE_KEY) } catch { /* storage may be unavailable */ }
   const tone = normalizeThemeTone(stored)
   if (typeof document !== 'undefined') document.documentElement.dataset.themeTone = tone
   return tone
 }
 
-export function useThemeTone() {
-  const [tone, setTone] = useState(initializeThemeTone)
-
-  useEffect(() => {
-    const sync = event => setTone(normalizeThemeTone(event.detail))
-    window.addEventListener('scamatic:theme-tone', sync)
-    return () => window.removeEventListener('scamatic:theme-tone', sync)
-  }, [])
-
-  const setThemeTone = value => {
-    const next = normalizeThemeTone(typeof value === 'function' ? value(tone) : value)
-    document.documentElement.dataset.themeTone = next
-    try { localStorage.setItem(THEME_TONE_STORAGE_KEY, next) } catch { /* keep in-memory theme */ }
-    setTone(next)
-    window.dispatchEvent(new CustomEvent('scamatic:theme-tone', { detail: next }))
-  }
-
-  return [tone, setThemeTone]
+function currentThemeTone() {
+  return normalizeThemeTone(document.documentElement.dataset.themeTone)
 }
 
-export function ThemeToneToggle({ compact = false }) {
-  const [tone, setThemeTone] = useThemeTone()
-  const toggle = () => setThemeTone(tone === 'cyan' ? 'grey' : 'cyan')
-  const nextLabel = tone === 'cyan' ? 'Grey' : 'Cyan'
+function subscribeThemeTone(listener) {
+  window.addEventListener(THEME_TONE_EVENT, listener)
+  return () => window.removeEventListener(THEME_TONE_EVENT, listener)
+}
+
+function toggleThemeTone() {
+  const next = currentThemeTone() === 'matte' ? 'skeuomorphic' : 'matte'
+  document.documentElement.dataset.themeTone = next
+  try { localStorage.setItem(THEME_TONE_STORAGE_KEY, next) } catch { /* keep the active theme for this session */ }
+  window.dispatchEvent(new Event(THEME_TONE_EVENT))
+}
+
+export function useThemeTone() {
+  return [useSyncExternalStore(subscribeThemeTone, currentThemeTone), toggleThemeTone]
+}
+
+export function ThemeToneToggle() {
+  const [tone, toggle] = useThemeTone()
   return (
-    <button type="button" className={`sb-theme-tone ${compact ? 'is-compact' : ''}`} onClick={toggle} aria-label={`Switch theme tone to ${nextLabel}`} title={`Theme tone: ${tone === 'cyan' ? 'Cyan' : 'Grey'} · switch to ${nextLabel}`}>
-      {!compact && <span>Tone</span>}
-      <strong>{tone === 'cyan' ? 'Cyan' : 'Grey'}</strong>
+    <button type="button" className="sb-theme-tone" role="switch" aria-label="Dark Skeuomorphic theme" aria-checked={tone === 'skeuomorphic'} onClick={toggle}>
+      <strong>{THEME_TONE_LABELS[tone]}</strong>
+      <span className="sb-theme-tone-track" aria-hidden="true" />
     </button>
   )
 }

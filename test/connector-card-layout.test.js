@@ -45,12 +45,12 @@ test('connector information adopts the shared compact popover blueprint', async 
     readFile(new URL('../src/builder.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/platform/ConnectorManager.jsx', import.meta.url), 'utf8'),
   ])
-  const infoButton = rule(css, '.sb-connector-info .sb-info-trigger')
+  const infoButton = rule(css, '.sb-info-trigger')
 
-  assert.match(infoButton, /width:\s*18px\s*!important/)
-  assert.match(infoButton, /height:\s*18px\s*!important/)
-  assert.match(css, /(?:^|\n)\.sb-info-trigger\s*\{[^}]*border-radius:\s*50%\s*!important/s)
-  assert.match(css, /(?:^|\n)\.sb-info-trigger\s*\{[^}]*background-image:\s*none\s*!important/s)
+  assert.match(infoButton, /width:\s*26px\s*!important/)
+  assert.match(infoButton, /height:\s*26px\s*!important/)
+  assert.match(infoButton, /border:\s*0\s*!important/)
+  assert.match(infoButton, /background:\s*transparent\s*!important/)
   assert.match(connectorManager, /<InfoPopover className="sb-connector-info"[\s\S]*align="end"/)
   assert.match(connectorManager, /<InfoPopoverSection title="CONNECTION">/)
   assert.doesNotMatch(connectorManager, /sb-connector-info-trigger/)

@@ -1,6 +1,6 @@
 [package]
 name = "scamatic-desktop"
-version = "0.2.29"
+version = "0.2.37"
 edition.workspace = true
 rust-version.workspace = true
 description = "Connected desktop shell for SCAMATIC Builder and Runtime"
@@ -28,3 +28,6 @@ tauri = { version = "2.11.5", features = [] }
 tokio = { version = "1.53.1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
 url = "2.5"
+
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "=0.17.2", default-features = false }

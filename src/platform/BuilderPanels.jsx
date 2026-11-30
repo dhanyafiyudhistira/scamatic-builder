@@ -221,7 +221,8 @@ function useItemCountViewport(itemSelector, visibleItemCount, contentKey) {
 
       const styles = getComputedStyle(list)
       const gap = Number.parseFloat(styles.rowGap || styles.gap) || 0
-      const itemHeight = measuredItems.reduce((total, item) => total + item.getBoundingClientRect().height, 0)
+      const scale = list.currentCSSZoom || Number.parseFloat(getComputedStyle(document.body).zoom) || 1
+      const itemHeight = measuredItems.reduce((total, item) => total + item.getBoundingClientRect().height, 0) / scale
       if (itemHeight > 0) {
         list.style.setProperty('--sb-list-viewport-size', `${Math.ceil(itemHeight + gap * (measuredItems.length - 1))}px`)
       }

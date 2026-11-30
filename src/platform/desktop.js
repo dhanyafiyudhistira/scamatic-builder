@@ -11,6 +11,10 @@ export function desktopInfo() {
   return invoke('desktop_info')
 }
 
+export function openRuntimeDeploymentTerminal(target, action) {
+  return invoke('desktop_open_runtime_deployment', { target, action })
+}
+
 export function desktopApiRequest({ path, method = 'GET', body = null, headers = {} }) {
   return invoke('desktop_api_request', {
     request: {

@@ -54,6 +54,7 @@ const packageRecords = copyProductionDependencyClosure([
   'express',
   'mongodb',
   'mongoose',
+  'serverless-http',
   'ws',
 ])
 

@@ -292,13 +292,9 @@ export default function GrafanaChart({ history, telemetry, loadHistory }) {
             { v: '6h',   l: '6h'   },
             { v: '24h',  l: '24h'  },
           ].map(({ v, l }) => (
-            <button key={v} onClick={() => handleRangeChange(v)} style={{
-              padding: '3px 10px', fontSize: 11, fontWeight: 600, cursor: 'pointer',
-              border: '1px solid',
-              borderColor: timeRange === v ? '#4a8fa8' : '#1f2533',
-              background:  timeRange === v ? '#1a3a4e' : 'transparent',
-              color:       timeRange === v ? '#06b6d4' : '#5c6e82',
-              borderRadius: 2
+            <button key={v} type="button" aria-pressed={timeRange === v} onClick={() => handleRangeChange(v)} style={{
+              padding: '3px 10px', fontSize: 11, fontWeight: 600,
+              borderColor: timeRange === v ? 'var(--sb-accent)' : 'var(--sb-control-edge)'
             }}>
               {l}{v === 'live' && <span style={{ color: '#22c55e', marginLeft: 4 }}>●</span>}
             </button>

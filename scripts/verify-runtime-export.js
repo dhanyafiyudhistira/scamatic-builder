@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { BSON } from 'mongodb'
 import { ProjectVersion } from '../api/_lib/models.js'
 import { createProjectSchema } from '../shared/project-schema.js'
+import deploymentTargets from '../shared/runtime-deployment-targets.json' with { type: 'json' }
 import { createComponentInstance } from '../shared/component-registry.js'
 import { createDeployment, digestJson, sha256 } from '../hosted-runtime/contract.js'
 import { sanitizeSvg } from '../api/_lib/svg.js'
@@ -35,7 +36,7 @@ for (const projectType of ['iot-dashboard', 'scada']) {
     const stored = BSON.deserialize(BSON.serialize(record.toBSON()))
     assert.equal(digestJson(stored.schema), stored.checksum)
     const deployment = createDeployment({ project: { _id: projectId, security: { pinEnabled: false } }, version: stored, assets, connectors: [{ id: 'trial-connector', environmentRef: 'production', config: { serverUrl: 'https://thingsboard.example.com', deviceId: 'CONFIGURE-A-REAL-DEVICE' } }] })
-    for (const target of ['node', 'vercel']) {
+    for (const target of Object.keys(deploymentTargets)) {
       const files = runtimePackageFiles(root, deployment, target)
       const names = [...files.keys()]
       assert.ok(names.includes('dist/index.html'))
@@ -43,8 +44,11 @@ for (const projectType of ['iot-dashboard', 'scada']) {
       assert.equal(names.some(name => /BuilderPlatform|BuilderPanels|ProjectDraft\.jsx|src\/main|api\/_handlers\/(draft|publish|projects|elements|signup|runtime-export)\./.test(name)), false)
       assert.ok(names.includes('api/_handlers/commands.js'))
       assert.ok(names.includes('api/_handlers/simulation-sequence.js'))
+      assert.ok(names.includes(deploymentTargets[target].configFile))
       const lock = JSON.parse(files.get('package-lock.json'))
       assert.equal(Object.keys(lock.packages).some(name => /tauri|vite|react/.test(name)), false)
+      assert.equal(Boolean(lock.packages['node_modules/serverless-http']), target === 'netlify')
+      assert.equal(names.includes('netlify/functions/api.mjs'), target === 'netlify')
       const snapshot = JSON.parse(files.get('deployment.json'))
       assert.equal(snapshot.payload.project.projectType, projectType)
       assert.equal(snapshot.payload.version.schema.project.svgAssetId, schema.project.svgAssetId)

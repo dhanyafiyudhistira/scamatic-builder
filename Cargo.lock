@@ -2767,6 +2767,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "rfd"
+version = "0.17.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20dafead71c16a34e1ff357ddefc8afc11e7d51d6d2b9fbd07eaa48e3e540220"
+dependencies = [
+ "block2",
+ "dispatch2",
+ "js-sys",
+ "libc",
+ "log",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "percent-encoding",
+ "raw-window-handle",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2864,11 +2887,12 @@ dependencies = [
 
 [[package]]
 name = "scamatic-desktop"
-version = "0.2.29"
+version = "0.2.37"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
  "reqwest 0.12.28",
+ "rfd",
  "scamatic-data-plane",
  "serde",
  "serde_json",
@@ -2881,7 +2905,7 @@ dependencies = [
 
 [[package]]
 name = "scamatic-runtime-service"
-version = "0.2.29"
+version = "0.2.37"
 dependencies = [
  "windows-service",
  "windows-sys 0.61.2",

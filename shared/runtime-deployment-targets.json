@@ -1,0 +1,47 @@
+{
+  "node": {
+    "label": "Regular hosting / Node.js",
+    "configFile": "Dockerfile",
+    "actions": {
+      "start": {
+        "label": "Start on this computer",
+        "effect": "Installs runtime dependencies and starts a server on this computer using the configured port.",
+        "commands": [["npm", "ci", "--omit=dev"], ["npm", "run", "verify"], ["npm", "start"]]
+      }
+    }
+  },
+  "vercel": {
+    "label": "Vercel",
+    "configFile": "vercel.json",
+    "install": "npm install --global vercel",
+    "actions": {
+      "preview": {
+        "label": "Preview deployment",
+        "effect": "Uploads the package for a Vercel preview deployment using the CLI account you choose.",
+        "commands": [["npm", "run", "verify"], ["vercel", "deploy"]]
+      },
+      "production": {
+        "label": "Production deployment",
+        "effect": "Uploads the package to Vercel and can update the project's production URL.",
+        "commands": [["npm", "run", "verify"], ["vercel", "deploy", "--prod"]]
+      }
+    }
+  },
+  "netlify": {
+    "label": "Netlify",
+    "configFile": "netlify.toml",
+    "install": "npm install --global netlify-cli",
+    "actions": {
+      "preview": {
+        "label": "Draft deployment",
+        "effect": "Installs runtime dependencies and uploads a Netlify draft deployment using the CLI account you choose.",
+        "commands": [["npm", "ci", "--omit=dev"], ["npm", "run", "verify"], ["netlify", "deploy"]]
+      },
+      "production": {
+        "label": "Production deployment",
+        "effect": "Installs runtime dependencies and uploads the package to the Netlify production site.",
+        "commands": [["npm", "ci", "--omit=dev"], ["npm", "run", "verify"], ["netlify", "deploy", "--prod"]]
+      }
+    }
+  }
+}

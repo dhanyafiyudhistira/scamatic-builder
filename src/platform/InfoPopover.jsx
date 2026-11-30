@@ -28,13 +28,16 @@ export function InfoPopover({ label, title = label, align = 'start', className =
     const gap = 8
     const preferredLeft = align === 'end' ? triggerRect.right - surfaceRect.width : triggerRect.left
     const maximumLeft = Math.max(margin, window.innerWidth - surfaceRect.width - margin)
-    const left = Math.min(Math.max(preferredLeft, margin), maximumLeft)
+    const screenLeft = Math.min(Math.max(preferredLeft, margin), maximumLeft)
     const below = triggerRect.bottom + gap
     const above = triggerRect.top - surfaceRect.height - gap
     const maximumTop = Math.max(margin, window.innerHeight - surfaceRect.height - margin)
-    const top = below + surfaceRect.height > window.innerHeight - margin && above >= margin
+    const screenTop = below + surfaceRect.height > window.innerHeight - margin && above >= margin
       ? above
       : Math.min(Math.max(below, margin), maximumTop)
+    const scale = surface.currentCSSZoom || Number.parseFloat(getComputedStyle(document.body).zoom) || 1
+    const left = screenLeft / scale
+    const top = screenTop / scale
     setSurfacePosition(previous => previous?.left === left && previous?.top === top ? previous : { left, top })
   }, [align])
 
@@ -135,7 +138,12 @@ export function InfoPopover({ label, title = label, align = 'start', className =
         title={title}
         onClick={() => open ? closePopover({ restoreFocus: true }) : setOpen(true)}
       >
-        <span aria-hidden="true">i</span>
+        {/* Lucide Info. License in public/lucide-license.txt. */}
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M12 16v-4" />
+          <path d="M12 8h.01" />
+        </svg>
       </button>
     </div>
     {surface && typeof document !== 'undefined' && createPortal(<div className={`sb-info-portal ${className}`.trim()}>{surface}</div>, document.body)}

@@ -10,7 +10,7 @@ import { sanitizeSvg } from '../api/_lib/svg.js'
 
 export const RUNTIME_PACKAGE_FORMAT = 'scamatic-runtime-bundle/v1'
 export const RUNTIME_FILES_FORMAT = 'scamatic-runtime-files/v1'
-export const RUNTIME_PACKAGE_ENGINE = '0.2.37'
+export const RUNTIME_PACKAGE_ENGINE = '0.2.38'
 export const MAX_EXPORT_ZIP_BYTES = 3 * 1024 * 1024
 export const sha256 = value => createHash('sha256').update(value).digest('hex')
 export const digestJson = value => sha256(JSON.stringify(value))

@@ -476,7 +476,11 @@ export function FlowImportModal({ schema, onClose, onApply }) {
         </header>
 
         {!analysis ? <div className="sb-flow-import-input-step">
-          <label className="sb-flow-import-file"><input type="file" accept=".json,application/json" onChange={chooseFile} /><span aria-hidden="true">JSON</span><strong>Choose Node-RED flow</strong><small>Parsed locally · maximum 2 MB · credentials are ignored</small></label>
+          <label className="sb-flow-import-file">
+            <input type="file" accept=".json,application/json" onChange={chooseFile} />
+            <strong>Choose Node-RED flow</strong>
+            <small>Parsed locally · maximum 2 MB · credentials are ignored</small>
+          </label>
           <div className="sb-flow-import-divider"><span>OR PASTE JSON</span></div>
           <textarea value={raw} onChange={event => { setRaw(event.target.value); setFileName(''); setError('') }} placeholder="Paste the exported Node-RED flow array here…" spellCheck="false" />
           {error && <div className="sb-form-error" role="alert">{error}</div>}

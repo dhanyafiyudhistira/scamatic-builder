@@ -1,7 +1,7 @@
 {
   "name": "nextporto-wtp-hmi",
   "private": true,
-  "version": "0.2.38",
+  "version": "0.2.47",
   "type": "module",
   "scripts": {
     "dev":          "concurrently -n vite,api -c cyan,yellow \"vite\" \"node server/index.js\"",
@@ -11,6 +11,7 @@
     "start":        "node server/index.js",
     "build":        "vite build",
     "build:hosted-runtime": "vite build --config vite.hosted.config.js",
+    "build:wincc-flow": "node scripts/build-wincc-flow.js",
     "preview":      "vite preview",
     "test":         "node --test",
     "check":        "npm run test && npm run build",

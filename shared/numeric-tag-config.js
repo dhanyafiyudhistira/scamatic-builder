@@ -78,7 +78,10 @@ export function resolveGaugeZones(range, properties = {}) {
     && lowZoneEnd >= range.min && highZoneStart <= range.max && lowZoneEnd <= highZoneStart
   if (valid) return { lowZoneEnd, highZoneStart, source: 'component' }
   const span = range.max - range.min
-  return { lowZoneEnd: range.min + span * .3, highZoneStart: range.min + span * .7, source: 'range-default' }
+  const interpolate = fraction => Number.isFinite(span)
+    ? range.min + span * fraction
+    : range.min * (1 - fraction) + range.max * fraction
+  return { lowZoneEnd: interpolate(.3), highZoneStart: interpolate(.7), source: 'range-default' }
 }
 
 export function numericDisplayProperties(tag, properties = {}) {

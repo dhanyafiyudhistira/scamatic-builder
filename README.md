@@ -1,6 +1,8 @@
 # SCAMATIC Builder
 
-Design industrial SCADA screens and IoT dashboards in a visual editor. SCAMATIC runs published projects through its private runtime and exports design templates for WinCC Unified PC.
+**SCADA + IOT VISUAL PLATFORM**
+
+Build industrial SCADA screens or direct ThingsBoard IoT dashboards on one shared runtime. The visual editor also exports design templates for WinCC Unified PC.
 
 [Visual walkthrough](#visual-walkthrough) · [Project modes](#project-modes) · [Local setup](#local-setup) · [Runtime deployment](#runtime-deployment) · [Verification](#verification) · [Architecture](#architecture)
 
@@ -36,6 +38,10 @@ Open **New Project → SCADA Builder → Target → WinCC Unified PC**. Add stat
 
 Choose **File → Export WinCC package** to download the layout, JavaScript event examples, graphic assets, and Windows generator.
 
+Use **File → Import Node-RED JSON** in a WinCC project, or **File → Send to WinCC Builder** from a SCADA Independent project. Both workflows preview the supported widgets before adding the selection to an editable WinCC draft. Imported references are visible on the widget and are included in the WinCC package as a mapping guide for TIA Portal.
+
+Add **Control Pop-up** from Components to put static widgets behind a launcher. Choose the title, columns, width, and widget order in its properties, then open **Preview** to try the launcher. The WinCC package generates a separate pop-up screen and assigns the launcher event for Unified V21.
+
 ![WinCC File menu showing Preview and Export WinCC package for Unified V21](docs/screenshots/wincc-export-menu.png)
 
 </details>
@@ -45,8 +51,10 @@ Choose **File → Export WinCC package** to download the layout, JavaScript even
 | Mode | Design workflow | Output |
 | --- | --- | --- |
 | SCADA Independent | Lay out a process schematic, bind tags, and validate controls | Published private SCAMATIC runtime or a runtime export for hosting |
-| IoT Dashboard | Build a responsive dashboard from ThingsBoard telemetry or simulated values | Published private dashboard or a runtime export for hosting |
+| IoT Dashboard | Build a responsive dashboard from ThingsBoard, hosted MQTT, or simulated values | Published private dashboard or a runtime export for hosting |
 | WinCC Unified PC V21 | Lay out static HMI widgets and industrial graphics | TIA Portal template package with layout, scripts, SVGs, and a Windows generator |
+
+Folder icon by [Icons8](https://icons8.com/icon/cyyX0g91B7Bk/folder). [Add Folder icon by Icons8](https://icons8.com/icon/t1Qcwj65TMlm/add-folder).
 
 The Builder also provides a separate **Edit → Markup** workspace for annotations and industrial symbols, with its own tools, properties, and layers. Save the markup into the project draft before continuing in Builder.
 
@@ -61,12 +69,13 @@ The package includes the source SVGs and a mapping in `manifest.json`. The gener
 
 ## Runtime deployment
 
-For a SCADA Independent or IoT Dashboard project, publish a version and open **File → Deploy hosted runtime**. Export a package for regular Node.js hosting, Vercel, or Netlify. SCAMATIC Desktop on Windows can run the chosen CLI action in the extracted package folder after native confirmation. Provision a dedicated transaction-capable MongoDB database and target credentials for the hosted environment. [Hosted runtime runbook](hosted-runtime/DEPLOY.md)
+For a SCADA Independent or IoT Dashboard project, publish a version and open **File → Deploy hosted runtime**. Export the Linux container package and deploy it to a host that runs Docker containers. The package starts the Axum and Tokio backend, serves the frontend from the same origin, and uses a dedicated MongoDB database with target-only credentials. [Hosted runtime runbook](hosted-runtime-rs/DEPLOY.md)
 
 | Published profile | Hosted package behavior |
 | --- | --- |
-| Simulation | Runs supported simulated controls and values with an authorized operator account |
-| Monitor Only or Real PLC | Uses the monitor-only policy and reads eligible ThingsBoard telemetry |
+| Simulation | Runs simulated controls and Operation Shifter recipes with an authorized operator account |
+| Monitor Only | Reads ThingsBoard or generic MQTT. A project with MQTT receives browser updates over SSE |
+| Real PLC | Uses the monitor-only policy and reads eligible ThingsBoard telemetry |
 
 ## SCADA Independent workflow
 
@@ -645,6 +654,8 @@ npm run build
 npm run smoke:phase3 # requires the local API and configured MongoDB
 ```
 
+The WinCC flow importer ships a WebAssembly asset built from `wincc-flow-rs`. To rebuild the asset after editing the converter, install the Rust `wasm32-unknown-unknown` target and run `npm run build:wincc-flow`. Run `cargo test -p scamatic-wincc-flow` for the native converter tests.
+
 ## Architecture
 
 - `shared/project-schema.js` — shared schema factory and publish validation.
@@ -668,7 +679,8 @@ npm run smoke:phase3 # requires the local API and configured MongoDB
 - `api/_handlers/members.js` — workspace users, roles, and project assignments.
 - `api/_handlers/runtime-export.js` — package exports from a published runtime snapshot or a saved WinCC draft.
 - `api/_lib/wincc-export.js` — WinCC template manifest, script examples, and bundled graphics.
-- `hosted-runtime/` — exported runtime contract, provisioning, and Node/Vercel targets.
+- `hosted-runtime/` — published runtime contract, browser entry point, and deployment export.
+- `hosted-runtime-rs/` — Axum and Tokio backend for hosted runtimes, plus the Linux container and deployment guide.
 - `api/_lib/auth.js` — opaque revocable HttpOnly sessions and CSRF protection.
 - `api/_lib/authorization.js` — centralized capability and project-scope resolver.
 - `api/_lib/chart-telemetry-store.js` — isolated MongoDB time-series history store.

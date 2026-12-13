@@ -74,6 +74,83 @@ function Set-TemplateText {
     }
 }
 
+function Set-PopupButtonEvent {
+    param($Button, [string]$ScriptCode)
+
+    $handlers = $Button.EventHandlers
+    # Resolve the enum from the public Create signature of this installed Openness version.
+    $create = @($handlers.GetType().GetMethods() | Where-Object {
+        $parameters = $_.GetParameters()
+        $_.Name -eq 'Create' -and $parameters.Count -eq 1 -and $parameters[0].ParameterType.IsEnum -and
+            [Enum]::IsDefined($parameters[0].ParameterType, 'Tapped')
+    })
+    if ($create.Count -ne 1) { throw 'Could not locate the WinCC Unified button Tapped event.' }
+    $eventType = [Enum]::Parse($create[0].GetParameters()[0].ParameterType, 'Tapped')
+    $handler = $handlers.Find($eventType)
+    if ($null -eq $handler) { $handler = $create[0].Invoke($handlers, [object[]]@($eventType)) }
+    $handler.Script.ScriptCode = $ScriptCode
+}
+
+function New-TemplateScreen {
+    param($Hmi, $Definition, $ApiTypes, $Graphics)
+
+    $screen = $Hmi.Screens.Create([string]$Definition.name)
+    $screen.Width = [uint32]$Definition.width
+    $screen.Height = [uint32]$Definition.height
+    $screen.BackColor = Convert-WinccColor $Definition.background
+
+    foreach ($item in $Definition.items) {
+        try {
+            switch ($item.kind) {
+                'text-label' {
+                    $native = Invoke-TiaGeneric $screen.ScreenItems 'Create' $ApiTypes.HmiTextBox @([string]$item.name)
+                    $text = $native.Text
+                    Set-TemplateText $text $item.text $item.color
+                    $native.Text = $text
+                }
+                'indicator-lamp' {
+                    $native = Invoke-TiaGeneric $screen.ScreenItems 'Create' $ApiTypes.HmiEllipse @([string]$item.name)
+                    $native.BackColor = Convert-WinccColor $item.color
+                }
+                'value-span' {
+                    $native = Invoke-TiaGeneric $screen.ScreenItems 'Create' $ApiTypes.HmiIOField @([string]$item.name)
+                    Set-TiaEnum $native 'IOFieldType' 'Output'
+                    $native.ForegroundColor = Convert-WinccColor $item.color
+                    $native.BackColor = Convert-WinccColor $item.background
+                    $native.ProcessValue = ([double]$item.value).ToString([Globalization.CultureInfo]::InvariantCulture)
+                }
+                'gauge' {
+                    $native = Invoke-TiaGeneric $screen.ScreenItems 'Create' $ApiTypes.HmiGauge @([string]$item.name)
+                    $native.ProcessValue = ([double]$item.value).ToString([Globalization.CultureInfo]::InvariantCulture)
+                }
+                'control-button' {
+                    $native = Invoke-TiaGeneric $screen.ScreenItems 'Create' $ApiTypes.HmiButton @([string]$item.name)
+                    $native.BackColor = Convert-WinccColor $item.color
+                    Set-TemplateText $native.Text $item.text '#101418'
+                    if ($null -ne $item.PSObject.Properties['popupScript']) {
+                        Set-PopupButtonEvent $native $item.popupScript
+                    }
+                }
+                'industrial-graphic' {
+                    $native = Invoke-TiaGeneric $screen.ScreenItems 'Create' $ApiTypes.HmiGraphicView @([string]$item.name)
+                    $native.Opacity = [single]$item.opacity
+                    $native.RotationAngle = [int16]$item.rotation
+                    Set-TiaEnum $native 'GraphicStretchMode' $(if ($item.stretch) { 'Fill' } else { 'Uniform' })
+                    if ($null -ne $Graphics.Find([string]$item.graphicName)) {
+                        $native.Graphic = [string]$item.graphicName
+                    } else {
+                        Write-Warning "Assign $($item.file) to Graphic view $($item.name)."
+                    }
+                }
+                default { throw "Unsupported component $($item.kind)." }
+            }
+            Set-ItemBounds $native $item
+        } catch {
+            throw "Could not generate $($item.label) [$($item.name)] on screen $($Definition.name): $($_.Exception.Message)"
+        }
+    }
+}
+
 if ($PSVersionTable.PSEdition -ne 'Desktop' -or -not [Environment]::Is64BitProcess) {
     throw 'Run this generator using 64-bit Windows PowerShell 5.1 (powershell.exe).'
 }
@@ -122,65 +199,21 @@ try {
         throw 'Use a template archive with one WinCC Unified PC HMI device at the project root.'
     }
     $hmi = $hmiTargets[0]
-    $definition = $manifest.screen
-    if ($null -ne $hmi.Screens.Find([string]$definition.name)) {
-        throw "The template already contains screen $($definition.name). Use a clean template."
-    }
-
-    $screen = $hmi.Screens.Create([string]$definition.name)
-    $screen.Width = [uint32]$definition.width
-    $screen.Height = [uint32]$definition.height
-    $screen.BackColor = Convert-WinccColor $definition.background
-
-    foreach ($item in $definition.items) {
-        try {
-            switch ($item.kind) {
-                'text-label' {
-                    $native = Invoke-TiaGeneric $screen.ScreenItems 'Create' $apiTypes.HmiTextBox @([string]$item.name)
-                    $text = $native.Text
-                    Set-TemplateText $text $item.text $item.color
-                    $native.Text = $text
-                }
-                'indicator-lamp' {
-                    $native = Invoke-TiaGeneric $screen.ScreenItems 'Create' $apiTypes.HmiEllipse @([string]$item.name)
-                    $native.BackColor = Convert-WinccColor $item.color
-                }
-                'value-span' {
-                    $native = Invoke-TiaGeneric $screen.ScreenItems 'Create' $apiTypes.HmiIOField @([string]$item.name)
-                    Set-TiaEnum $native 'IOFieldType' 'Output'
-                    $native.ForegroundColor = Convert-WinccColor $item.color
-                    $native.BackColor = Convert-WinccColor $item.background
-                    $native.ProcessValue = ([double]$item.value).ToString([Globalization.CultureInfo]::InvariantCulture)
-                }
-                'gauge' {
-                    $native = Invoke-TiaGeneric $screen.ScreenItems 'Create' $apiTypes.HmiGauge @([string]$item.name)
-                    $native.ProcessValue = ([double]$item.value).ToString([Globalization.CultureInfo]::InvariantCulture)
-                }
-                'control-button' {
-                    $native = Invoke-TiaGeneric $screen.ScreenItems 'Create' $apiTypes.HmiButton @([string]$item.name)
-                    $native.BackColor = Convert-WinccColor $item.color
-                    Set-TemplateText $native.Text $item.text '#101418'
-                }
-                'industrial-graphic' {
-                    $native = Invoke-TiaGeneric $screen.ScreenItems 'Create' $apiTypes.HmiGraphicView @([string]$item.name)
-                    $native.Opacity = [single]$item.opacity
-                    $native.RotationAngle = [int16]$item.rotation
-                    Set-TiaEnum $native 'GraphicStretchMode' $(if ($item.stretch) { 'Fill' } else { 'Uniform' })
-                    if ($null -ne $project.Graphics.Find([string]$item.graphicName)) {
-                        $native.Graphic = [string]$item.graphicName
-                    } else {
-                        Write-Warning "Assign $($item.file) to Graphic view $($item.name)."
-                    }
-                }
-                default { throw "Unsupported component $($item.kind)." }
-            }
-            Set-ItemBounds $native $item
-        } catch {
-            throw "Could not generate $($item.label) [$($item.name)]: $($_.Exception.Message)"
+    $definitions = @(
+        if ($null -ne $manifest.PSObject.Properties['popupScreens']) { $manifest.popupScreens }
+        $manifest.screen
+    )
+    foreach ($definition in $definitions) {
+        if ($null -ne $hmi.Screens.Find([string]$definition.name)) {
+            throw "The template already contains screen $($definition.name). Use a clean template."
         }
     }
 
-    $hmi.RuntimeSettings.StartScreen = [string]$definition.name
+    foreach ($definition in $definitions) {
+        New-TemplateScreen $hmi $definition $apiTypes $project.Graphics
+    }
+
+    $hmi.RuntimeSettings.StartScreen = [string]$manifest.screen.name
     $project.Save()
     Write-Output "Generated WinCC Unified V21 project in $($outputFolder.FullName)"
     foreach ($warning in $manifest.warnings) { Write-Warning $warning }

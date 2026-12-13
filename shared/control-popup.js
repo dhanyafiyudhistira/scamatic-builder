@@ -23,10 +23,10 @@ export function rootRuntimeComponents(components = []) {
   return components.filter(component => !childIds.has(component.id))
 }
 
-export function assignControlToPopup(components, popupId, childId) {
+export function assignControlToPopup(components, popupId, childId, childTypes = CONTROL_POPUP_CHILD_TYPES) {
   const child = components.find(component => component.id === childId)
   const popup = components.find(component => component.id === popupId)
-  if (!popup || popup.type !== CONTROL_POPUP_TYPE || !child || !CONTROL_POPUP_CHILD_TYPES.has(child.type)) return components
+  if (!popup || popup.type !== CONTROL_POPUP_TYPE || !child || !childTypes.has(child.type)) return components
   const currentChildren = Array.isArray(popup.children) ? popup.children : []
   if (!currentChildren.includes(childId) && currentChildren.length >= CONTROL_POPUP_MAX_CHILDREN) return components
   return components.map(component => {

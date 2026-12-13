@@ -1,5 +1,29 @@
 const EPSILON = 0.0001
 
+export function findAvailablePosition(position, occupied, canvas) {
+  const gap = 20
+  const stepX = Math.max(120, Math.ceil((position.width + gap) / 20) * 20)
+  const stepY = Math.max(100, Math.ceil((position.height + gap) / 20) * 20)
+  for (let y = gap; y + position.height <= canvas.height - gap; y += stepY) {
+    for (let x = gap; x + position.width <= canvas.width - gap; x += stepX) {
+      const candidate = { ...position, x, y }
+      if (!occupied.some(component => overlaps(candidate, component.position, gap / 2))) return { position: candidate, fallback: false }
+    }
+  }
+  return {
+    position: {
+      ...position,
+      x: Math.max(0, Math.min(canvas.width - position.width, gap + (occupied.length % 5) * gap)),
+      y: Math.max(0, Math.min(canvas.height - position.height, gap + (occupied.length % 7) * gap)),
+    },
+    fallback: true,
+  }
+}
+
+function overlaps(a, b, gap) {
+  return a.x < b.x + b.width + gap && a.x + a.width + gap > b.x && a.y < b.y + b.height + gap && a.y + a.height + gap > b.y
+}
+
 export function selectionBounds(components = []) {
   if (!components.length) return null
   const left = Math.min(...components.map(component => component.position.x))

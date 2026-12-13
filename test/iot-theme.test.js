@@ -9,6 +9,6 @@ test('IoT Dashboard inherits the global black/cyan palette without a blue overri
 
   assert.equal(projectTypeMetadata(IOT_DASHBOARD_PROJECT_TYPE).canvas.background, '#081018')
   assert.doesNotMatch(css, retiredBluePalette)
-  assert.match(css, /\.sb-project-card\.mode-iot-dashboard[\s\S]*?border-color: var\(--sb-accent-border\)/)
+  assert.match(css, /\.sb-project-mode-chip\s*\{[^}]*border: 1px solid var\(--sb-accent-border\)/)
   assert.match(css, /\.sb-iot-create-note,[\s\S]*?border: 1px solid var\(--sb-accent-border\)/)
 })

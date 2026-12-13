@@ -29,7 +29,9 @@ The generator saves a copy of the template. Its objects have static defaults and
 | Button | Native button with editable caption and color |
 | Industrial · Grindstone | Positioned Graphic view and a matching SVG graphic |
 
-The export carries no SCAMATIC tags or data sources. Add engineering connections or tag bindings in TIA Portal when the project needs them. The optional scripts/wincc-template.js file includes a trace helper and an OnTapped example for each generated button. To use an example, copy its body into that button's OnTapped event in TIA Portal and customize it for your project.
+Control Pop-up creates a launcher on the overview and a separate Unified screen containing the selected widgets. The generator assigns the launcher's **Tapped** event to `OpenScreenInPopup`, with the native close button enabled. Open Runtime simulation and check each launcher and its close button before commissioning. The script file contains the same launcher code for inspection or manual reuse.
+
+Configure native HMI tags and engineering connections in TIA Portal when the project needs live data. If the project has imported widget references, `data-references.json` lists the generated screen object, reference name, type, and unit for manual mapping. Ordinary buttons have optional trace examples in `scripts/wincc-template.js`. Copy an example body into an ordinary button's Tapped event and customize it in TIA Portal if needed.
 
 ## Assign Grindstone graphics
 

@@ -311,7 +311,7 @@ function contentSecurityPolicy() {
   const connectSources = [...new Set(["'self'", ...(production ? [] : ['ws://localhost:3002', 'ws://127.0.0.1:3002', 'ws://localhost:3003', 'ws://127.0.0.1:3003']), ...(streamOrigin ? [streamOrigin] : []), ...(isaacOrigin ? [isaacOrigin] : [])])]
   return [
     "default-src 'self'",
-    "script-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval'",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data:",
     `connect-src ${connectSources.join(' ')}`,

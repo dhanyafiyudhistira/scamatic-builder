@@ -6,7 +6,7 @@ import { MAX_STALE_AFTER_MS, MIN_STALE_AFTER_MS, normalizeTagFreshness, TAG_FRES
 import { RUNTIME_PROFILES, runtimeProfile } from './runtime-profile.js'
 import { hasNumericEngineering, normalizeNumericTagConfiguration, numericEngineering, numericWriteConstraints, NUMERIC_FORMAT_MODES, NUMERIC_RANGE_MODES, resolveGaugeZones, resolveNumericRange } from './numeric-tag-config.js'
 import { ALARM_FREQUENCY_RANGE, ALARM_PRESENTATIONS, ALARM_PULSE_RANGE, ALARM_RULE_MODES, ALARM_VOLUME_RANGE, NUMERIC_ALARM_RULE_OPERATORS } from './alarm.js'
-import { DEFAULT_PROJECT_TYPE, PROJECT_TYPES, isIotDashboardProject, projectTypeMetadata, projectTypeOf, winccTemplateSchema } from './project-type.js'
+import { DEFAULT_PROJECT_TYPE, PROJECT_TYPES, WINCC_POPUP_CHILD_TYPES, isIotDashboardProject, projectTypeMetadata, projectTypeOf, winccTemplateSchema } from './project-type.js'
 import { DASHBOARD_BREAKPOINTS, createResponsiveDashboardLayout, dashboardCanvas, validResponsivePosition } from './responsive-dashboard.js'
 
 export const PROJECT_SCHEMA_VERSION = '1.8.0'
@@ -111,6 +111,8 @@ export function validateProjectSchema(schema, { requireAsset = false, templateOn
   const tagPaths = new Map()
   const sources = Array.isArray(schema.dataSources) ? schema.dataSources : []
   const sourceIds = new Map()
+  const profile = runtimeProfile(schema)
+  const mqttIds = new Set()
   if (!Array.isArray(schema.dataSources)) error('sources.invalid', 'Data sources must be an array.', 'dataSources')
   sources.forEach((source, index) => {
     const path = `dataSources.${index}`
@@ -121,11 +123,22 @@ export function validateProjectSchema(schema, { requireAsset = false, templateOn
     if (!boundedText(source.id, 200)) error('source.id', 'Every data source requires an id no longer than 200 characters.', `${path}.id`)
     else if (sourceIds.has(source.id)) error('source.id', `Data source id “${source.id}” is duplicated.`, `${path}.id`, { relatedPaths: [`dataSources.${sourceIds.get(source.id)}.id`] })
     else sourceIds.set(source.id, index)
-    if (!['mock', 'thingsboard'].includes(source?.type)) error('source.type', `Unsupported data source type: ${source?.type ?? 'missing'}.`, `${path}.type`)
+    if (!['mock', 'thingsboard', 'mqtt'].includes(source.type)) error('source.type', `Unsupported data source type: ${source.type ?? 'missing'}.`, `${path}.type`)
     if (!['development', 'staging', 'production'].includes(source?.environmentRef || 'development')) error('source.environment', 'Invalid connector environment.', `${path}.environmentRef`)
-    if (source?.type !== 'mock' && !boundedText(source?.connectorRef, 200)) error('source.connector', 'Non-mock data sources require a connectorRef.', `${path}.connectorRef`)
+    if (source.type === 'thingsboard' && !boundedText(source.connectorRef, 200)) error('source.connector', 'ThingsBoard data sources require a connectorRef.', `${path}.connectorRef`)
+    if (source.type === 'mqtt') {
+      mqttIds.add(source.id)
+      if (source.connectorRef != null) error('source.mqttConnector', 'MQTT broker settings are configured on the hosting target.', `${path}.connectorRef`)
+      if (!validHostedMqttTopic(source.mqttTopic)) error('source.mqttTopic', 'MQTT requires an exact topic using letters, digits, slash, underscore, dot, or hyphen.', `${path}.mqttTopic`)
+    }
   })
-  const profile = runtimeProfile(schema)
+  if (mqttIds.size) {
+    if (profile !== 'monitor') error('source.mqttProfile', 'Hosted MQTT sources require the MONITOR ONLY runtime profile.', 'project.runtimeProfile')
+    if (mqttIds.size > 8) error('source.mqttLimit', 'Hosted MQTT supports up to eight sources.', 'dataSources')
+    if (tags.filter(tag => mqttIds.has(tag?.sourceId) && ['read', 'read-write'].includes(tag?.access)).length > 1024) {
+      error('tag.mqttLimit', 'Hosted MQTT supports up to 1,024 readable tags.', 'tags')
+    }
+  }
   if (['real', 'monitor'].includes(profile) && !sources.some(source => source?.type && source.type !== 'mock')) {
     error('profile.liveSource', `${profile === 'real' ? 'REAL PLC' : 'MONITOR ONLY'} requires at least one live data source.`, 'dataSources')
   }
@@ -518,6 +531,7 @@ export function validateProjectSchema(schema, { requireAsset = false, templateOn
   })
 
   const popupOwners = new Map()
+  const popupChildTypes = templateOnly ? WINCC_POPUP_CHILD_TYPES : CONTROL_POPUP_CHILD_TYPES
   components.forEach((popup, popupIndex) => {
     if (popup?.type !== CONTROL_POPUP_TYPE) return
     const path = `components.${popupIndex}`
@@ -531,7 +545,7 @@ export function validateProjectSchema(schema, { requireAsset = false, templateOn
       const childPath = `${path}.children.${childIndex}`
       const child = components.find(component => component.id === childId)
       if (!child) error('popup.child.missing', `Control Pop-up references missing component: ${childId}.`, childPath)
-      else if (!CONTROL_POPUP_CHILD_TYPES.has(child.type)) error('popup.child.type', `Control Pop-up cannot contain ${child.type}.`, childPath)
+      else if (!popupChildTypes.has(child.type)) error('popup.child.type', `Control Pop-up cannot contain ${child.type}.`, childPath)
       const owner = popupOwners.get(childId)
       if (owner && owner !== popup.id) error('popup.child.owner', `Control ${childId} belongs to more than one Control Pop-up.`, childPath)
       else popupOwners.set(childId, popup.id)
@@ -558,6 +572,8 @@ export function validateProjectSchema(schema, { requireAsset = false, templateOn
   }
   return issues
 }
+
+export const validHostedMqttTopic = topic => typeof topic === 'string' && /^[A-Za-z0-9/_.-]{1,200}$/.test(topic)
 
 export function migrateProjectSchema(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return input

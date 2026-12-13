@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { apiRequest, logout } from './platform/api'
 import { RuntimeCanvas } from './platform/RuntimeCanvas'
-import { ThemeToneToggle } from './platform/ThemeTone'
+import { ThemeToneSelect } from './platform/ThemeTone.jsx'
 import { BoardToneToggle, useBoardTone } from './platform/BoardTone'
 import { useEditorHistory } from './platform/useEditorHistory'
 import { ComponentInspector, ComponentLibrary, LayersPanel, MockControls, TagManager } from './platform/BuilderPanels'
@@ -16,8 +16,10 @@ import { arrangeSelection, moveSelection } from '../shared/placement.js'
 import { describeVersion, nextVersionNumber } from '../shared/version-history.js'
 import { auditActionCategory, auditActionLabel } from '../shared/audit-display.js'
 import { ConnectorManager, FlowImportModal } from './platform/ConnectorManager.jsx'
+import { WinccFlowDialog } from './platform/WinccFlowDialog.jsx'
+import { planWinccFlowImport, repairWinccImportedGaugeZones, winccFlowImportMessage } from '../shared/wincc-flow.js'
 import { ChartStorageManager } from './platform/ChartStorageManager.jsx'
-import { assignControlToPopup, copySafeComponent, detachControlFromPopup, removeComponentsAndCleanPopups, reorderPopupControl } from '../shared/control-popup.js'
+import { CONTROL_POPUP_CHILD_TYPES, CONTROL_POPUP_MAX_CHILDREN, assignControlToPopup, copySafeComponent, detachControlFromPopup, removeComponentsAndCleanPopups, reorderPopupControl } from '../shared/control-popup.js'
 import { RUNTIME_PROFILES, runtimeProfileMetadata } from '../shared/runtime-profile.js'
 import { RuntimeProfileBanner, RuntimeProfileSelector } from './platform/RuntimeProfile.jsx'
 import { RuntimeEngineSelector } from './platform/RuntimeEngine.jsx'
@@ -30,9 +32,10 @@ import { validationSummary } from '../shared/validation-diagnostics.js'
 import { ValidationConsole } from './platform/ValidationConsole.jsx'
 import { AuthScreen } from './platform/AuthScreen.jsx'
 import { RuntimeDeploymentDialog } from './platform/RuntimeDeploymentDialog.jsx'
+import { PublishReview } from './platform/PublishReview.jsx'
 import { isDesktopApp, openApplicationRoute, resolveDesignAsset } from './platform/desktop.js'
 import { InfoPopover, InfoPopoverIntro, InfoPopoverSection } from './platform/InfoPopover.jsx'
-import { DEFAULT_OUTPUT_TARGET, IOT_DASHBOARD_PROJECT_TYPE, PROJECT_TYPES, SCADA_PROJECT_TYPE, WINCC_TEMPLATE_COMPONENT_TYPES, WINCC_OUTPUT_TARGET, isIotDashboardProject, projectOutputTarget, projectRequiresSchematicAsset, projectTypeMetadata, projectTypeOf, winccTemplateSchema } from '../shared/project-type.js'
+import { DEFAULT_OUTPUT_TARGET, IOT_DASHBOARD_PROJECT_TYPE, PROJECT_TYPES, SCADA_PROJECT_TYPE, WINCC_POPUP_CHILD_TYPES, WINCC_TEMPLATE_COMPONENT_TYPES, WINCC_OUTPUT_TARGET, isIotDashboardProject, projectOutputTarget, projectRequiresSchematicAsset, projectTypeMetadata, projectTypeOf, winccTemplateSchema } from '../shared/project-type.js'
 import { DASHBOARD_BREAKPOINTS, dashboardBreakpointMetadata, responsivePositionPatch, resolveResponsiveDashboard } from '../shared/responsive-dashboard.js'
 import { MarkupIcon, symbolPlacement } from './platform/MarkupLayer.jsx'
 import { MarkupWorkspace } from './platform/MarkupWorkspace.jsx'
@@ -130,6 +133,7 @@ export default function BuilderPlatform() {
   const [markupSaveDialog, setMarkupSaveDialog] = useState(false)
   const [notice, setNotice] = useState(null)
   const [preview, setPreview] = useState(false)
+  const [reviewOpen, setReviewOpen] = useState(false)
   const [snapToGrid, setSnapToGrid] = useState(true)
   const [showGrid, setShowGrid] = useState(true)
   const [showRulers, setShowRulers] = useState(false)
@@ -143,6 +147,7 @@ export default function BuilderPlatform() {
   const [versions, setVersions] = useState([])
   const [auditEvents, setAuditEvents] = useState([])
   const [flowImportOpen, setFlowImportOpen] = useState(false)
+  const [winccFlowDialog, setWinccFlowDialog] = useState(null)
   const [runtimeDeploymentOpen, setRuntimeDeploymentOpen] = useState(false)
   const [validationConsoleOpen, setValidationConsoleOpen] = useState(false)
   const [validationConsoleMinimized, setValidationConsoleMinimized] = useState(false)
@@ -253,7 +258,7 @@ export default function BuilderPlatform() {
     setAuditEvents(auditData.events || [])
   }, [canReadAudit])
 
-  const openProject = useCallback(async (project, { restoring = false, startupSignal } = {}) => {
+  const openProject = useCallback(async (project, { restoring = false, startupSignal, preparedDraft, flowWidgets } = {}) => {
     if (startupSignal?.aborted) return
     projectOpenRef.current?.abort()
     const controller = new AbortController()
@@ -265,38 +270,52 @@ export default function BuilderPlatform() {
     setNotice(null)
     if (restoring) setResume(previous => previous && { ...previous, error: null, showPin: false })
     try {
-      const data = await apiRequest(`/api/draft?projectId=${encodeURIComponent(project.id)}`, { signal })
+      const data = preparedDraft ?? await apiRequest(`/api/draft?projectId=${encodeURIComponent(project.id)}`, { signal })
       if (signal.aborted) return
       const assets = data.designAssets || {}
       const desktop = isDesktopApp()
-      let schema = data.schema
+      const wincc = projectOutputTarget(project) === WINCC_OUTPUT_TARGET
+      const normalize = schema => wincc ? repairWinccImportedGaugeZones(schema) : schema
+      let schema = normalize(data.schema)
+      let repaired = Boolean(wincc && (data.draftRepaired || schema !== data.schema))
       let recovered = false
       try {
         const local = JSON.parse(localStorage.getItem(recoveryKey(project.id)) || 'null')
-        if (local?.schema && local.revision === data.revision && JSON.stringify(local.schema) !== JSON.stringify(data.schema)) {
+        const localSchema = normalize(local?.schema)
+        if (localSchema && local.revision === data.revision && JSON.stringify(localSchema) !== JSON.stringify(schema)) {
           recovered = window.confirm(`Unsaved local recovery from ${new Date(local.timestamp).toLocaleString()} was found. Restore it?`)
-          if (recovered) schema = local.schema
+          if (recovered) {
+            schema = localSchema
+            repaired = localSchema !== local.schema
+          }
         }
       } catch { /* Project recovery is optional when local storage is unavailable. */ }
 
+      const imported = flowWidgets ? planWinccFlowImport(schema, flowWidgets, makeId) : null
       rememberBuilderProject({ userId: user.id, workspaceId: user.workspaceId, projectId: project.id })
       resumeRequestRef.current = null
       setResume(null)
       setCurrentProject(project)
       replaceDraft(schema)
+      if (imported?.added.length) editor.commit(imported.schema)
       setRevision(data.revision)
       setSvg(data.svg)
       setDesignAssets(desktop ? Object.fromEntries(Object.entries(assets).map(([id, asset]) => [id, { ...asset, src: null, loading: true }])) : assets)
-      setSelectedIds([])
+      setSelectedIds(imported?.added.slice(0, 1).map(component => component.id) || [])
       setMarkupTool(null)
       setDashboardBreakpoint('desktop')
       setValidationConsoleOpen(false)
       setValidationConsoleSource(null)
       setVersions([])
       setAuditEvents([])
-      setDirty(recovered)
+      setDirty(recovered || repaired || Boolean(imported?.added.length))
       setMockValues(Object.fromEntries((schema.tags || []).map(tag => [tag.id, initialMockValue(tag)])))
-      setNotice(recovered ? { type: 'info', text: 'Local recovery restored. Autosave will persist it.' } : null)
+      setNotice(imported
+        ? { type: 'success', text: winccFlowImportMessage(imported) }
+        : repaired ? { type: 'info', text: recovered
+          ? 'Local recovery restored and imported Gauge zones adjusted.'
+          : 'Imported Gauge zones adjusted to match their ranges.' }
+          : recovered ? { type: 'info', text: 'Local recovery restored. Autosave will persist it.' } : null)
       if (desktop) {
         for (const [id, asset] of Object.entries(assets)) {
           resolveDesignAsset(asset).catch(() => ({ ...asset, src: null })).then(resolved => {
@@ -305,6 +324,7 @@ export default function BuilderPlatform() {
         }
       }
       loadGovernance(project.id, signal).catch(() => { })
+      return true
     } catch (error) {
       if (signal.aborted) return
       if (restoring) {
@@ -317,7 +337,7 @@ export default function BuilderPlatform() {
       startupSignal?.removeEventListener('abort', cancel)
       if (projectOpenRef.current === controller) setOpeningProject(null)
     }
-  }, [user, replaceDraft, loadGovernance])
+  }, [user, replaceDraft, editor.commit, loadGovernance])
 
   useEffect(() => {
     if (!user) return
@@ -538,20 +558,25 @@ export default function BuilderPlatform() {
   }, [updateComponent])
 
   const addExistingPopupControl = useCallback((popupId, childId) => {
-    changeDraft(previous => ({ ...previous, components: assignControlToPopup(previous.components, popupId, childId) }))
-  }, [changeDraft])
+    const childTypes = winccProject ? WINCC_POPUP_CHILD_TYPES : CONTROL_POPUP_CHILD_TYPES
+    changeDraft(previous => ({ ...previous, components: assignControlToPopup(previous.components, popupId, childId, childTypes) }))
+  }, [changeDraft, winccProject])
 
   const createPopupControl = useCallback((popupId, type) => {
-    if (!['control-button', 'tuning-slider'].includes(type) || !draftRef.current) return
+    const childTypes = winccProject ? WINCC_POPUP_CHILD_TYPES : CONTROL_POPUP_CHILD_TYPES
+    if (!childTypes.has(type) || !draftRef.current) return
     const schema = draftRef.current
-    const tag = compatibleTags(type, schema.tags).find(item => ['write', 'read-write'].includes(item.access))
+    const popup = schema.components.find(item => item.id === popupId && item.type === 'control-popup')
+    if (!popup || (popup.children?.length || 0) >= CONTROL_POPUP_MAX_CHILDREN) return
+    const tag = winccProject ? null : compatibleTags(type, schema.tags).find(item => ['write', 'read-write'].includes(item.access))
     const component = createComponentInstance(type, { id: makeId('cmp'), canvas: schema.project.canvas, tagId: tag?.id || null, index: schema.components.length })
     changeDraft(previous => {
       const components = [...previous.components, component]
-      return { ...previous, components: assignControlToPopup(components, popupId, component.id) }
+      const assigned = assignControlToPopup(components, popupId, component.id, childTypes)
+      return assigned === components ? previous : { ...previous, components: assigned }
     })
     setSelectedIds([component.id])
-  }, [changeDraft])
+  }, [changeDraft, winccProject])
 
   const detachPopupControl = useCallback((popupId, childId) => {
     changeDraft(previous => ({ ...previous, components: detachControlFromPopup(previous.components, popupId, childId) }))
@@ -645,10 +670,10 @@ export default function BuilderPlatform() {
   }, [currentProject, revision, reviewValidation, winccProject])
 
   useEffect(() => {
-    if (!autoSave || !dirty || !draft || !currentProject || busy || markupActive) return
+    if (!autoSave || !dirty || !draft || !currentProject || busy || markupActive || reviewOpen || winccFlowDialog) return
     const timer = window.setTimeout(() => saveDraft({ silent: true }), 1800)
     return () => window.clearTimeout(timer)
-  }, [autoSave, dirty, draft, currentProject, busy, markupActive, saveDraft])
+  }, [autoSave, dirty, draft, currentProject, busy, markupActive, reviewOpen, winccFlowDialog, saveDraft])
 
   const openMarkup = () => {
     setSelectedIds([])
@@ -677,7 +702,7 @@ export default function BuilderPlatform() {
   }, [backToBuilder, busy, markupSaveDialog, saveDraft])
 
   useEffect(() => {
-    if (!draft || preview) return
+    if (!draft || preview || reviewOpen || winccFlowDialog) return
     const zoomCanvas = markupActive ? setMarkupZoom : setZoom
     const onKey = event => {
       const modifier = event.ctrlKey || event.metaKey
@@ -709,7 +734,7 @@ export default function BuilderPlatform() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [draft, preview, markupActive, markupSaveDialog, saveMarkup, undo, redo, cutSelected, copySelected, pasteComponents, duplicateSelected, deleteSelected, nudgeSelected, gridSize])
+  }, [draft, preview, reviewOpen, winccFlowDialog, markupActive, markupSaveDialog, saveMarkup, undo, redo, cutSelected, copySelected, pasteComponents, duplicateSelected, deleteSelected, nudgeSelected, gridSize])
 
   const publish = async () => {
     const preflightIssues = validateProjectSchema(draftRef.current, { requireAsset: projectRequiresSchematicAsset(draftRef.current) })
@@ -807,11 +832,13 @@ export default function BuilderPlatform() {
     setOpeningProject(null)
     setMarkupTool(null)
     setPreview(false)
+    setReviewOpen(false)
     setCurrentProject(null)
     replaceDraft(null)
     setSelectedIds([])
     setDesignAssets({})
     setFlowImportOpen(false)
+    setWinccFlowDialog(null)
     setRuntimeDeploymentOpen(false)
     setValidationConsoleOpen(false)
     setValidationConsoleSource(null)
@@ -869,6 +896,71 @@ export default function BuilderPlatform() {
     } catch (exportError) {
       setNotice({ type: 'error', text: exportError.message })
     }
+  }
+
+  const sendFlowToWincc = () => {
+    try {
+      const flow = serializeNodeRedExport(createNodeRedExport(draftRef.current))
+      setWinccFlowDialog({ flow })
+      loadProjects(projectOpenRef.current?.signal).catch(() => { })
+    } catch (error) {
+      setNotice({ type: 'error', text: error.message })
+    }
+  }
+
+  const createWinccFlowProject = async name => {
+    const slug = slugify(name) || makeId('wincc').replace('_', '-')
+    const { width, height } = draftRef.current.project.canvas
+    const data = await apiRequest('/api/projects', {
+      method: 'POST',
+      body: JSON.stringify({ name, slug, width, height, projectType: SCADA_PROJECT_TYPE, outputTarget: WINCC_OUTPUT_TARGET }),
+    })
+    setProjects(previous => [...previous.filter(project => project.id !== data.project.id), data.project])
+    return data.project
+  }
+
+  const unlockWinccFlowProject = async (id, pin) => {
+    await apiRequest(`/api/projects?id=${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ projectId: id, action: 'unlock', pin }),
+    })
+    setProjects(previous => previous.map(project => project.id === id
+      ? { ...project, security: { ...project.security, unlocked: true } }
+      : project))
+  }
+
+  const applyWinccFlow = async (widgets, destination) => {
+    if (!destination) {
+      const plan = planWinccFlowImport(draftRef.current, widgets, makeId)
+      if (plan.added.length) {
+        changeDraft(() => plan.schema)
+        setSelectedIds([plan.added[0].id])
+      }
+      setNotice({ type: 'success', text: winccFlowImportMessage(plan) })
+    } else {
+      if (projectOutputTarget(destination) !== WINCC_OUTPUT_TARGET) throw new Error('Choose a WinCC project.')
+      const signal = projectOpenRef.current?.signal
+      const data = await apiRequest(`/api/draft?projectId=${encodeURIComponent(destination.id)}`, { signal })
+      if (signal?.aborted) return
+      if (dirty) {
+        const pendingSave = savingRef.current
+        const savedRevision = pendingSave?.projectId === currentProject.id ? await pendingSave.promise : null
+        if (signal?.aborted) return
+        try {
+          localStorage.setItem(recoveryKey(currentProject.id), JSON.stringify({
+            schema: draftRef.current, revision: savedRevision ?? revision, timestamp: Date.now(),
+          }))
+        } catch {
+          if (await saveDraft({ silent: true, waitForPending: true }) == null) {
+            throw new Error('Save your SCADA draft before opening the WinCC destination.')
+          }
+        }
+      }
+      if (!(await openProject(destination, { preparedDraft: data, flowWidgets: widgets }))) {
+        throw new Error('Unable to open the WinCC draft. Try opening the destination again.')
+      }
+    }
+    setWinccFlowDialog(null)
   }
 
   const exportHostedRuntime = async target => {
@@ -932,6 +1024,15 @@ export default function BuilderPlatform() {
   }
   if (!currentProject || !draft) return <ProjectHome user={session.user} projects={projects} busy={busy || Boolean(openingProject)} openingProject={openingProject} onOpen={openProject} onCreated={project => { setProjects(previous => [project, ...previous.filter(item => item.id !== project.id)]); return openProject(project) }} onProjectsChanged={loadProjects} onProjectUpdated={updatedProject => setProjects(previous => previous.map(project => project.id === updatedProject.id ? updatedProject : project))} onNotice={setNotice} onSwitchWorkspace={handleWorkspaceSwitch} onLogout={handleLogout} notice={notice} />
 
+  if (reviewOpen && !winccProject) {
+    return <PublishReview key={currentProject.id} project={currentProject} draft={draft}
+      revision={revision} dirty={dirty} svg={svg} designAssets={designAssets} initialBreakpoint={dashboardBreakpoint}
+      boardTone={boardTone} onBoardToneChange={setBoardTone} onClose={() => {
+        setReviewOpen(false)
+        window.requestAnimationFrame(() => document.querySelector('.sb-file-menu .sb-view-menu-trigger')?.focus())
+      }} />
+  }
+
   if (preview) {
     const previewProfile = runtimeProfileMetadata(draft)
     return <div className={`sb-preview-page mode-${activeProjectType}`}><div className="sb-runtime-toolbar"><div><strong>{activeProjectTypeMetadata.builderLabel} Preview</strong><span>{winccProject ? 'WinCC template' : previewProfile.label} · revision {revision}</span></div><div className="sb-runtime-toolbar-actions"><BoardToneToggle value={boardTone} onChange={setBoardTone} /><button type="button" onClick={() => setPreview(false)}>Back to builder</button></div></div>{!winccProject && <RuntimeProfileBanner profile={previewProfile} preview />}<RuntimeCanvas schema={canvasSchema} templateOnly={winccProject} svg={svg} designAssets={designAssets} values={mockValues} boardTone={boardTone} actorRole={session.user.role} onCommand={!winccProject && previewProfile.commandEnabled ? runMockCommand : undefined} commandConnectionAvailable={!winccProject && previewProfile.commandEnabled} />{!winccProject && <MockControls tags={draft.tags} values={mockValues} onChange={setMockValues} message={commandMessage} />}</div>
@@ -977,10 +1078,13 @@ export default function BuilderPlatform() {
             onSave={markupActive ? saveMarkup : () => saveDraft()}
             onSaveBack={markupActive ? () => saveMarkup({ back: true }) : undefined}
             onPreview={() => setPreview(true)}
+            onReview={winccProject ? undefined : () => setReviewOpen(true)}
             canImportFlow={session.user.capabilities?.includes('source.configure')}
             onImportFlow={() => setFlowImportOpen(true)}
             exportFlowDisabled={!draft.tags.length && !draft.components.length}
             onExportFlow={exportNodeRedFlow}
+            onImportWinccFlow={winccProject && session.user.capabilities?.includes('builder.write') ? () => setWinccFlowDialog({}) : undefined}
+            onSendWinccFlow={!winccProject && !iotDashboard && session.user.capabilities?.includes('builder.write') ? sendFlowToWincc : undefined}
             canPublish={!winccProject && session.user.capabilities?.includes('project.publish')}
             onPublish={publish}
             runtimeHref={!winccProject && currentProject.activeVersionId ? `/runtime/${currentProject.slug}` : null}
@@ -1067,7 +1171,7 @@ export default function BuilderPlatform() {
             </div>
           </Panel>
           {!winccProject && <>
-          <Panel title={iotDashboard ? 'ThingsBoard data' : 'Data sources'} description={iotDashboard ? `${draft.dataSources.length} sources · Direct runtime connection` : `${draft.dataSources.length} sources · Connectors and configuration`} collapsible defaultOpen={false} storageKey={`scamatic.panel.sources.${currentProject.id}`}><ConnectorManager projectId={currentProject.id} schema={draft} onSchemaChange={changeDraft} canConfigure={session.user.capabilities?.includes('source.configure')} canRotateSecret={session.user.capabilities?.includes('secret.rotate')} draftDirty={dirty} directThingsBoard={iotDashboard} onNotice={setNotice} /></Panel>
+          <Panel title="Data sources" description={`${draft.dataSources.length} sources · Connectors and configuration`} collapsible defaultOpen={false} storageKey={`scamatic.panel.sources.${currentProject.id}`}><ConnectorManager projectId={currentProject.id} schema={draft} onSchemaChange={changeDraft} canConfigure={session.user.capabilities?.includes('source.configure')} canRotateSecret={session.user.capabilities?.includes('secret.rotate')} draftDirty={dirty} directThingsBoard={iotDashboard} onNotice={setNotice} /></Panel>
           {session.user.capabilities?.includes('chart-storage.manage') && <ChartStorageManager workspaceId={session.user.workspaceId} onNotice={setNotice} />}
           <Panel title="Tags & simulation" description={`${draft.tags.length} tags · ${profile.label} · Bindings and simulation`} collapsible defaultOpen={false} storageKey={`scamatic.panel.tags.${currentProject.id}`}>
             <div className="sb-tags-simulation-layout">
@@ -1128,6 +1232,14 @@ export default function BuilderPlatform() {
         setFlowImportOpen(false)
         setNotice({ type: 'success', text: `Flow imported: ${plan.stats.tagsCreated} new tags and ${plan.stats.componentsCreated} new components. Reused items were not duplicated.` })
       }} />}
+      {winccFlowDialog && <WinccFlowDialog
+        flow={winccFlowDialog.flow}
+        projects={projects.filter(project => projectOutputTarget(project) === WINCC_OUTPUT_TARGET)}
+        onCreate={session.user.capabilities?.includes('project.create') ? createWinccFlowProject : undefined}
+        onApply={applyWinccFlow}
+        onUnlock={unlockWinccFlowProject}
+        onClose={() => setWinccFlowDialog(null)}
+      />}
       {runtimeDeploymentOpen && <RuntimeDeploymentDialog projectName={currentProject.name} onExport={exportHostedRuntime} onClose={() => setRuntimeDeploymentOpen(false)} />}
       <ValidationConsole
         open={validationConsoleOpen}
@@ -1229,7 +1341,7 @@ function downloadExportArchive({ contentBase64, fileName }) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-function FileMenu({ markupWorkspace, autoSave, onAutoSaveChange, dirty, revision, lastSavedAt, busy, onSave, onSaveBack, onPreview, canImportFlow, onImportFlow, exportFlowDisabled, onExportFlow, canPublish, onPublish, runtimeHref, nodeRedFlowEnabled = true, canExportRuntime = false, exportRuntimeDisabled = true, onOpenRuntimeDeployment, onExportWincc }) {
+function FileMenu({ markupWorkspace, autoSave, onAutoSaveChange, dirty, revision, lastSavedAt, busy, onSave, onSaveBack, onPreview, onReview, canImportFlow, onImportFlow, exportFlowDisabled, onExportFlow, onSendWinccFlow, onImportWinccFlow, canPublish, onPublish, runtimeHref, nodeRedFlowEnabled = true, canExportRuntime = false, exportRuntimeDisabled = true, onOpenRuntimeDeployment, onExportWincc }) {
   const [open, setOpen] = useState(false)
   const [runtimePromptOpen, setRuntimePromptOpen] = useState(false)
   const rootRef = useRef(null)
@@ -1294,11 +1406,14 @@ function FileMenu({ markupWorkspace, autoSave, onAutoSaveChange, dirty, revision
           {nodeRedFlowEnabled && <>
             {canImportFlow && <ViewMenuItem label="Import Node-RED JSON" disabled={busy} onClick={() => act(onImportFlow)} />}
             <ViewMenuItem label="Export Node-RED JSON" disabled={busy || exportFlowDisabled} onClick={() => act(onExportFlow)} />
+            {onSendWinccFlow && <ViewMenuItem label="Send to WinCC Builder" disabled={busy || exportFlowDisabled} onClick={() => act(onSendWinccFlow)} />}
             <div className="sb-view-menu-divider" role="separator" />
           </>}
           <ViewMenuItem label="Save" disabled={busy || !dirty} onClick={() => act(onSave)} />
           <ViewMenuItem label="Preview" onClick={() => act(onPreview)} />
+          {onReview && <ViewMenuItem label="Review before publish" disabled={busy} onClick={() => act(onReview)} />}
           {canPublish && <ViewMenuItem label="Publish" disabled={busy} onClick={() => act(onPublish)} />}
+          {onImportWinccFlow && <ViewMenuItem label="Import Node-RED JSON" disabled={busy} onClick={() => act(onImportWinccFlow)} />}
           {onExportWincc && <ViewMenuItem label="Export WinCC package" value="Unified V21" disabled={busy} onClick={() => act(onExportWincc)} />}
           {canExportRuntime && <>
             <div className="sb-view-menu-divider" role="separator" />
@@ -1556,6 +1671,7 @@ function ProjectHome({ user, projects, busy, openingProject, onOpen, onCreated, 
   const [showPassword, setShowPassword] = useState(false)
   const [showRuntimeWorkerSetup, setShowRuntimeWorkerSetup] = useState(false)
   const [showHidden, setShowHidden] = useState(false)
+  const [menuProjectId, setMenuProjectId] = useState(null)
   const [actionBusyId, setActionBusyId] = useState(null)
   const [pinRequest, setPinRequest] = useState(null)
   const [workspaceSwitching, setWorkspaceSwitching] = useState(false)
@@ -1639,20 +1755,36 @@ function ProjectHome({ user, projects, busy, openingProject, onOpen, onCreated, 
 
   return (
     <div className="sb-home">
-      <header className="sb-home-header"><div className="sb-home-brand"><img className="sb-home-brand-logo" src="/logo-sb.png" alt="" aria-hidden="true" /><div><span className="eyebrow">SCADA + IOT VISUAL PLATFORM</span><h1>Scamatic<span>.Builder</span></h1></div></div><div className="sb-user-chip"><UserSettingsMenu user={user} onManageUsers={() => setShowMembers(true)} onRuntimeWorkerSetup={() => setShowRuntimeWorkerSetup(true)} onChangePassword={() => setShowPassword(true)} onSwitchWorkspace={onSwitchWorkspace} onLogout={onLogout} /></div></header>
+      <header className="sb-home-header">
+        <div className="sb-home-brand">
+          <img className="sb-home-brand-logo" src="/logo-sb.png" alt="" aria-hidden="true" />
+          <h1>Scamatic<span>.Builder</span></h1>
+        </div>
+        <div className="sb-user-chip"><UserSettingsMenu user={user} onManageUsers={() => setShowMembers(true)} onRuntimeWorkerSetup={() => setShowRuntimeWorkerSetup(true)} onChangePassword={() => setShowPassword(true)} onSwitchWorkspace={onSwitchWorkspace} onLogout={onLogout} /></div>
+      </header>
       <main className="sb-home-scroll">
         <div className="sb-home-content">
           <div className="sb-home-lead">
-            <div><h2>{runtimeOnly ? 'Assigned runtimes' : 'Projects'}</h2><p>{runtimeOnly ? `Operator access in ${activeWorkspace?.name || 'the active workspace'}. Open a published project to start the runtime.` : 'Build industrial SCADA screens or direct ThingsBoard IoT dashboards on one shared runtime.'}</p></div>
+            <div>
+              <h2>{runtimeOnly ? 'Assigned runtimes' : 'Projects'}</h2>
+              {runtimeOnly && <p>Operator access in {activeWorkspace?.name || 'the active workspace'}. Open a published project to start the runtime.</p>}
+            </div>
             <div className="sb-home-actions">
               {user.workspaces?.length > 1 && <label className="sb-home-workspace-select"><span>Active workspace</span><select value={user.workspaceId} onChange={chooseWorkspace} disabled={busy || workspaceSwitching}>{user.workspaces.map(workspace => <option key={workspace.id} value={workspace.id}>{workspace.name} · {workspace.role}</option>)}</select></label>}
               {canManage && hiddenCount > 0 && <button type="button" className={showHidden ? 'is-active' : ''} onClick={() => setShowHidden(value => !value)}>{showHidden ? 'Hide hidden projects' : `Show hidden (${hiddenCount})`}</button>}
-              {canCreate && <button type="button" className="primary" onClick={() => setShowCreate(true)} disabled={busy}>+ New project</button>}
             </div>
           </div>
           {notice && !notice.floating && <div className={`sb-notice ${notice.type}`}>{notice.text}</div>}
           <div className="sb-project-grid" aria-busy={Boolean(openingProject)}>
-            {visibleProjects.map(project => <ProjectCard key={project.id} project={project} runtimeOnly={runtimeOnly} disabled={busy || actionBusyId === project.id} canManage={canManage} canDelete={canDelete} onOpen={requestOpen} onAction={runAction} onSecurity={requestSecurity} />)}
+            {canCreate && <button type="button" className="sb-project-card-open" onClick={() => setShowCreate(true)} disabled={busy}>
+              <img className="sb-project-icon" src="/icons8-add-folder.png" alt="" width="100" height="100" draggable="false" />
+              <strong>New Project</strong>
+            </button>}
+            {visibleProjects.map(project => (
+              <ProjectCard key={project.id} project={project} runtimeOnly={runtimeOnly} disabled={busy || actionBusyId === project.id}
+                menuOpen={menuProjectId === project.id} onMenuChange={setMenuProjectId}
+                canManage={canManage} canDelete={canDelete} onOpen={requestOpen} onAction={runAction} onSecurity={requestSecurity} />
+            ))}
             {visibleProjects.length === 0 && <div className="sb-empty-projects">{projects.length === 0 ? emptyProjectsMessage : 'No visible projects. Use “Show hidden” to restore one.'}</div>}
           </div>
         </div>
@@ -1705,6 +1837,7 @@ function UserSettingsMenu({ user, onManageUsers, onRuntimeWorkerSetup, onChangeP
       if (event.type === 'keydown' && event.key !== 'Escape') return
       if (event.type === 'pointerdown' && rootRef.current?.contains(event.target)) return
       setOpen(false)
+      if (event.type === 'keydown') rootRef.current?.querySelector('.sb-settings-trigger')?.focus()
     }
     document.addEventListener('pointerdown', close)
     document.addEventListener('keydown', close)
@@ -1726,17 +1859,17 @@ function UserSettingsMenu({ user, onManageUsers, onRuntimeWorkerSetup, onChangeP
   }
   return (
     <div className="sb-settings-menu" ref={rootRef}>
-      <button type="button" className="sb-settings-trigger" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}><span className="sb-settings-gear" aria-hidden="true"></span>Settings<i aria-hidden="true" /></button>
-      {open && <div className="sb-settings-popover" role="menu">
+      <button type="button" className="sb-settings-trigger" aria-expanded={open} aria-controls="sb-user-settings" onClick={() => setOpen(value => !value)}><span className="sb-settings-gear" aria-hidden="true"></span>Settings<i aria-hidden="true" /></button>
+      {open && <div id="sb-user-settings" className="sb-settings-popover" role="group" aria-label="User settings">
         <div className="sb-settings-identity"><span>{user.role}</span><div><strong>{user.displayName || 'SCADA user'}</strong><small>{user.email}</small></div></div>
         {user.workspaces?.length > 1 && <div className="sb-settings-section sb-workspace-switcher"><small>Active workspace</small><select aria-label="Active workspace" value={user.workspaceId} onChange={switchWorkspace} disabled={switching}>{user.workspaces.map(workspace => <option key={workspace.id} value={workspace.id}>{workspace.name} · {workspace.role}</option>)}</select>{switching && <span>Switching workspace…</span>}</div>}
-        <div className="sb-settings-section"><small>Appearance</small><ThemeToneToggle /></div>
+        <div className="sb-settings-section"><label htmlFor="sb-settings-theme">Appearance</label><ThemeToneSelect id="sb-settings-theme" /></div>
         <div className="sb-settings-divider" role="separator" />
         <div className="sb-settings-actions">
-          {user.capabilities?.includes('members.manage') && <button type="button" role="menuitem" onClick={() => act(onManageUsers)}>Manage users</button>}
-          {user.capabilities?.includes('workspace.manage') && <button type="button" role="menuitem" onClick={() => act(onRuntimeWorkerSetup)}>Runtime worker mode</button>}
-          <button type="button" role="menuitem" onClick={() => act(onChangePassword)}>Change password</button>
-          <button type="button" role="menuitem" className="danger" onClick={() => act(onLogout)}>Logout</button>
+          {user.capabilities?.includes('members.manage') && <button type="button" onClick={() => act(onManageUsers)}>Manage users</button>}
+          {user.capabilities?.includes('workspace.manage') && <button type="button" onClick={() => act(onRuntimeWorkerSetup)}>Runtime worker mode</button>}
+          <button type="button" onClick={() => act(onChangePassword)}>Change password</button>
+          <button type="button" className="danger" onClick={() => act(onLogout)}>Logout</button>
         </div>
       </div>}
     </div>
@@ -1823,49 +1956,55 @@ function RuntimeWorkerSetupModal({ projects, onProjectUpdated, onClose }) {
   )
 }
 
-function ProjectCard({ project, runtimeOnly = false, disabled, canManage, canDelete, onOpen, onAction, onSecurity }) {
-  const [menuOpen, setMenuOpen] = useState(false)
+function ProjectCard({ project, runtimeOnly = false, disabled, menuOpen, onMenuChange, canManage, canDelete, onOpen, onAction, onSecurity }) {
   const rootRef = useRef(null)
+  const menuTriggerRef = useRef(null)
+  const menuId = useId()
   useEffect(() => {
     if (!menuOpen) return
     const close = event => {
       if (event.type === 'keydown' && event.key !== 'Escape') return
       if (event.type === 'pointerdown' && rootRef.current?.contains(event.target)) return
-      setMenuOpen(false)
+      if (event.type === 'keydown' && rootRef.current?.contains(document.activeElement)) menuTriggerRef.current?.focus()
+      onMenuChange(null)
     }
     document.addEventListener('pointerdown', close)
     document.addEventListener('keydown', close)
     return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', close) }
-  }, [menuOpen])
-  const act = action => { setMenuOpen(false); void onAction(project, action) }
-  const type = projectTypeOf(project)
-  const typeMetadata = projectTypeMetadata(type)
+  }, [menuOpen, onMenuChange])
+  const act = action => { onMenuChange(null); void onAction(project, action) }
   const wincc = projectOutputTarget(project) === WINCC_OUTPUT_TARGET
+  const typeLabel = wincc ? 'WinCC Unified' : projectTypeMetadata(project).label
+  const status = project.hiddenAt ? 'Hidden' : project.activeVersionId ? 'Published' : runtimeOnly ? 'Awaiting publish' : 'Draft only'
   return (
-    <article className={`sb-project-card mode-${type} ${project.hiddenAt ? 'is-hidden' : ''}`} ref={rootRef}>
+    <article className="sb-project-card" ref={rootRef} onBlur={event => {
+      if (menuOpen && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) onMenuChange(null)
+    }}>
       <button type="button" className="sb-project-card-open" onClick={() => onOpen(project)} disabled={disabled || (runtimeOnly && !project.activeVersionId)}>
-        <span className="sb-project-icon" aria-hidden="true"><img src="/logo-sb.png" alt="" /></span>
-        <span className="sb-project-type-badge">{wincc ? 'WinCC Unified' : typeMetadata.label}</span>
-        <strong>{project.name}</strong>
-        <code>/{project.slug}</code>
-        <span>{project.canvas.width} × {project.canvas.height}</span>
-        {project.security?.pinEnabled && <span className={`sb-project-pin-state ${project.security.unlocked ? 'is-unlocked' : 'is-locked'}`}><i aria-hidden="true">{project.security.unlocked ? '◇' : '◆'}</i>{project.security.unlocked ? 'PIN unlocked' : 'PIN locked'}</span>}
-        <em>{project.hiddenAt ? 'Hidden' : project.activeVersionId ? (runtimeOnly ? 'Open runtime' : 'Published') : runtimeOnly ? 'Awaiting publish' : 'Draft only'}</em>
+        <img className="sb-project-icon" src="/icons8-project-folder.png" alt="" width="100" height="100" draggable="false" />
+        <strong title={project.name}>{project.name}</strong>
       </button>
-      {(canManage || canDelete) && (
-        <button type="button" className="sb-project-card-menu-trigger" aria-label={`Actions for ${project.name}`} aria-haspopup="menu" aria-expanded={menuOpen} disabled={disabled} onClick={() => setMenuOpen(value => !value)}>
-          {/* Phosphor Dots Three. MIT license in public/phosphor-license.txt. */}
-          <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
-            <path d="M140,128a12,12,0,1,1-12-12A12,12,0,0,1,140,128Zm56-12a12,12,0,1,0,12,12A12,12,0,0,0,196,116ZM60,116a12,12,0,1,0,12,12A12,12,0,0,0,60,116Z" />
-          </svg>
-        </button>
-      )}
-      {menuOpen && <div className="sb-project-card-menu" role="menu">
-        {canManage && <button type="button" role="menuitem" onClick={() => act('rename')}>Rename</button>}
-        {canManage && <button type="button" role="menuitem" onClick={() => act(project.hiddenAt ? 'unhide' : 'hide')}>{project.hiddenAt ? 'Unhide' : 'Hide'}</button>}
-        {canManage && <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onSecurity(project) }}>{project.security?.pinEnabled ? 'Manage security PIN' : 'Set security PIN'}</button>}
-        {project.security?.pinEnabled && project.security?.unlocked && <button type="button" role="menuitem" onClick={() => act('lock')}>Lock now</button>}
-        {canDelete && <button type="button" role="menuitem" className="danger" onClick={() => act('delete')}>Delete</button>}
+      <button ref={menuTriggerRef} type="button" className="sb-project-card-menu-trigger" aria-label={`Project details for ${project.name}`} aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} disabled={disabled} onClick={() => onMenuChange(menuOpen ? null : project.id)}>
+        {/* Phosphor Dots Three. MIT license in public/phosphor-license.txt. */}
+        <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+          <path d="M140,128a12,12,0,1,1-12-12A12,12,0,0,1,140,128Zm56-12a12,12,0,1,0,12,12A12,12,0,0,0,196,116ZM60,116a12,12,0,1,0,12,12A12,12,0,0,0,60,116Z" />
+        </svg>
+      </button>
+      {menuOpen && <div id={menuId} className="sb-project-card-menu">
+        <dl className="sb-project-card-details">
+          <dt>Type</dt><dd>{typeLabel}</dd>
+          <dt>Path</dt><dd><code>/{project.slug}</code></dd>
+          <dt>Canvas</dt><dd>{project.canvas.width} × {project.canvas.height}</dd>
+          <dt>Status</dt><dd>{status}</dd>
+          {project.security?.pinEnabled && <><dt>Security</dt><dd>{project.security.unlocked ? 'PIN unlocked' : 'PIN locked'}</dd></>}
+        </dl>
+        {(canManage || canDelete) && <div className="sb-project-card-actions">
+          {canManage && <button type="button" onClick={() => act('rename')}>Rename</button>}
+          {canManage && <button type="button" onClick={() => act(project.hiddenAt ? 'unhide' : 'hide')}>{project.hiddenAt ? 'Unhide' : 'Hide'}</button>}
+          {canManage && <button type="button" onClick={() => { onMenuChange(null); onSecurity(project) }}>{project.security?.pinEnabled ? 'Manage security PIN' : 'Set security PIN'}</button>}
+          {project.security?.pinEnabled && project.security?.unlocked && <button type="button" onClick={() => act('lock')}>Lock now</button>}
+          {canDelete && <button type="button" className="danger" onClick={() => act('delete')}>Delete</button>}
+        </div>}
       </div>}
     </article>
   )

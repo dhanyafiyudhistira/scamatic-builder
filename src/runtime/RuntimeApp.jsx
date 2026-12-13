@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RuntimeCanvas } from '../platform/RuntimeCanvas.jsx'
 import { apiRequest } from '../platform/api.js'
-import { THEME_TONE_LABELS, ThemeToneToggle, useThemeTone } from '../platform/ThemeTone.jsx'
+import { ThemeToneSelect } from '../platform/ThemeTone.jsx'
 import { useBoardTone } from '../platform/BoardTone.jsx'
 import { appendRuntimeHistory, seedRuntimeHistory } from '../../shared/runtime-history.js'
 import { commandCompletionBudgetMs, commandResultCanReplace, commandResultRetentionMs, commandStatusPresentation, commandStatusRank, isPendingCommandStatus } from '../../shared/command-lifecycle.js'
@@ -304,7 +304,7 @@ export default function RuntimeApp({ slug, metricsEnabled = false, hostedOnly = 
         const scoped = await createRuntimeSession(runtimeData.projectId)
         if (cancelled) return
         setRuntimeSession(scoped)
-        const waitsForTransport = ['poll', 'stream', 'simulation'].includes(scoped.telemetry?.mode) || Boolean(scoped.stream?.url)
+        const waitsForTransport = ['poll', 'sse', 'stream', 'simulation'].includes(scoped.telemetry?.mode) || Boolean(scoped.stream?.url)
         setState(waitsForTransport ? 'connecting' : 'online')
       } catch (requestError) {
         if (!cancelled && requestError.code === 'PROJECT_LOCKED') {
@@ -407,39 +407,76 @@ export default function RuntimeApp({ slug, metricsEnabled = false, hostedOnly = 
   }, [createRuntimeSession, receiveCommandPush, runtime?.projectId, runtimeSession?.engine?.selected, runtimeSession?.stream?.ticket, runtimeSession?.stream?.url])
 
   useEffect(() => {
-    if (runtimeSession?.telemetry?.mode !== 'poll' || !runtime?.projectId || !runtimeSession?.token) return
+    const mode = runtimeSession?.telemetry?.mode
+    if (!['poll', 'sse'].includes(mode) || !runtime?.projectId || !runtimeSession?.token) return
     let disposed = false
     let timer = null
+    let polling = false
+    let streaming = false
+    let source
+    let firstFrameTimer
     const intervalMs = Math.max(1000, Number(runtimeSession.telemetry.intervalMs) || 2000)
+    const receiveTelemetry = data => {
+      const events = Array.isArray(data.events) ? data.events : []
+      if (events.length) {
+        setValues(previous => {
+          const next = { ...previous }
+          for (const item of events) next[item.tagId] = item.value
+          return next
+        })
+        setQualities(previous => {
+          const next = { ...previous }
+          for (const item of events) next[item.tagId] = item.quality || 'good'
+          return next
+        })
+        setHistories(previous => appendRuntimeHistory(previous, events))
+      }
+      setState(data.state === 'degraded' ? 'degraded' : 'online')
+    }
     const poll = async () => {
+      if (disposed || streaming || polling) return
+      polling = true
+      window.clearTimeout(timer)
       try {
         const data = await apiRequest(`/api/runtime-telemetry?projectId=${encodeURIComponent(runtime.projectId)}`, {
           headers: { 'X-Runtime-Token': runtimeSession.token },
         })
-        if (disposed) return
-        const events = Array.isArray(data.events) ? data.events : []
-        if (events.length) {
-          setValues(previous => {
-            const next = { ...previous }
-            for (const item of events) next[item.tagId] = item.value
-            return next
-          })
-          setQualities(previous => {
-            const next = { ...previous }
-            for (const item of events) next[item.tagId] = item.quality || 'good'
-            return next
-          })
-          setHistories(previous => appendRuntimeHistory(previous, events))
-        }
-        setState(data.state === 'degraded' ? 'degraded' : 'online')
+        if (!disposed && !streaming) receiveTelemetry(data)
       } catch {
-        if (!disposed) setState('degraded')
+        if (!disposed && !streaming) setState('degraded')
       } finally {
-        if (!disposed) timer = window.setTimeout(poll, intervalMs)
+        polling = false
+        if (!disposed && !streaming) timer = window.setTimeout(poll, intervalMs)
       }
     }
-    poll()
-    return () => { disposed = true; window.clearTimeout(timer) }
+    if (mode === 'sse' && typeof window.EventSource === 'function') {
+      source = new window.EventSource(`/api/runtime-events?projectId=${encodeURIComponent(runtime.projectId)}`)
+      source.addEventListener('telemetry', event => {
+        if (disposed) return
+        let frame
+        try { frame = JSON.parse(event.data) } catch { return }
+        streaming = true
+        window.clearTimeout(timer)
+        window.clearTimeout(firstFrameTimer)
+        receiveTelemetry(frame)
+      })
+      source.onerror = () => {
+        if (disposed) return
+        streaming = false
+        window.clearTimeout(firstFrameTimer)
+        setState('reconnecting')
+        void poll()
+      }
+      firstFrameTimer = window.setTimeout(poll, 3000)
+    } else {
+      void poll()
+    }
+    return () => {
+      disposed = true
+      source?.close()
+      window.clearTimeout(firstFrameTimer)
+      window.clearTimeout(timer)
+    }
   }, [runtime?.projectId, runtimeSession?.telemetry?.intervalMs, runtimeSession?.telemetry?.mode, runtimeSession?.token])
 
   useEffect(() => {
@@ -1038,7 +1075,7 @@ export default function RuntimeApp({ slug, metricsEnabled = false, hostedOnly = 
       </div>
       {(runtimeRecovering || showRuntimeReady) && <RuntimeConnectionNotice state={showRuntimeReady && !runtimeRecovering ? 'ready' : state} profile={profile.id} bridgeHealth={simulationBridgeHealth} />}
       {commandNotice && <CommandNotice result={commandNotice} profile={profile.id} metricsEnabled={metricsEnabled} bridge={simulationBridge} bridgeHealth={simulationBridgeHealth} onDismiss={() => setCommandNotice(null)} />}
-      <RuntimeCanvas schema={runtime.schema} svg={runtime.svg} designAssets={runtime.designAssets} values={values} qualities={qualities} histories={histories} historyStorage={runtime.historyStorage} onLoadChartHistory={loadChartHistory} boardTone={boardTone} actorRole={session.user.role} onCommand={runtimeSession?.token && profile.commandEnabled ? runCommand : undefined} commandResults={commandResults} commandConnectionAvailable={commandConnectionAvailable} />
+      <RuntimeCanvas schema={runtime.schema} svg={runtime.svg} isolateSchematic={hostedOnly} designAssets={runtime.designAssets} values={values} qualities={qualities} histories={histories} historyStorage={runtime.historyStorage} onLoadChartHistory={loadChartHistory} boardTone={boardTone} actorRole={session.user.role} onCommand={runtimeSession?.token && profile.commandEnabled ? runCommand : undefined} commandResults={commandResults} commandConnectionAvailable={commandConnectionAvailable} />
     </div>
   )
 }
@@ -1293,12 +1330,12 @@ function commandDeadlineFrom(createdAt, acknowledgmentTimeoutMs) {
 
 function RuntimeViewMenu({ boardTone, onBoardToneChange }) {
   const [open, setOpen] = useState(false)
-  const [themeTone, toggleThemeTone] = useThemeTone()
   const rootRef = useRef(null)
   const triggerRef = useRef(null)
 
   useEffect(() => {
     if (!open) return
+    rootRef.current?.querySelector('.sb-theme-tone')?.focus()
     const closeOnOutsidePress = event => {
       if (!rootRef.current?.contains(event.target)) setOpen(false)
     }
@@ -1327,7 +1364,6 @@ function RuntimeViewMenu({ boardTone, onBoardToneChange }) {
         ref={triggerRef}
         type="button"
         className="sb-view-menu-trigger"
-        aria-haspopup="menu"
         aria-expanded={open}
         aria-controls="sb-runtime-view-menu"
         onClick={() => setOpen(value => !value)}
@@ -1342,16 +1378,12 @@ function RuntimeViewMenu({ boardTone, onBoardToneChange }) {
         <i className="sb-menu-trigger-chevron" aria-hidden="true" />
       </button>
       {open && (
-        <div id="sb-runtime-view-menu" className="sb-view-menu-popover" role="menu" aria-label="Runtime view options">
-          <div className="sb-view-menu-summary">
-            <span>Runtime view</span>
-            <strong>{THEME_TONE_LABELS[themeTone]} · {boardTone === 'dark' ? 'Dark' : 'Light'}</strong>
+        <div id="sb-runtime-view-menu" className="sb-view-menu-popover" role="group" aria-label="Runtime view options">
+          <div className="sb-runtime-theme-control">
+            <label htmlFor="sb-runtime-theme">Theme</label>
+            <ThemeToneSelect id="sb-runtime-theme" />
           </div>
-          <button type="button" className="sb-view-menu-item" role="menuitem" onClick={() => choose(toggleThemeTone)}>
-            <span>Theme</span>
-            <small>{THEME_TONE_LABELS[themeTone]}</small>
-          </button>
-          <button type="button" className="sb-view-menu-item" role="menuitem" onClick={() => choose(() => onBoardToneChange(boardTone === 'dark' ? 'light' : 'dark'))}>
+          <button type="button" className="sb-view-menu-item" onClick={() => choose(() => onBoardToneChange(boardTone === 'dark' ? 'light' : 'dark'))}>
             <span>Board appearance</span>
             <small>{boardTone === 'dark' ? 'Dark' : 'Light'}</small>
           </button>
@@ -1384,7 +1416,7 @@ function RuntimeProjectUnlock({ projectId, onUnlocked, hostedOnly = false }) {
   return (
     <div className="sb-runtime-login">
       <form className="sb-login-card sb-runtime-pin-card" onSubmit={submit}>
-        <div className="sb-login-card-head"><div className="sb-login-mark"><i className="fa-solid fa-lock" /></div><ThemeToneToggle /></div>
+        <div className="sb-login-card-head"><div className="sb-login-mark"><i className="fa-solid fa-lock" /></div><ThemeToneSelect /></div>
         <p className="eyebrow">LOCKED PROJECT</p>
         <h1>Enter project PIN</h1>
         <p>This workspace has an additional security lock.</p>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { login, signup } from './api.js'
-import { ThemeToneToggle } from './ThemeTone.jsx'
+import { ThemeToneSelect } from './ThemeTone.jsx'
 import { isDesktopApp } from './desktop.js'
 
 const DEFAULT_GOOGLE_AUTH_URL = '/api/auth/google/start?next=%2F'
@@ -63,7 +63,7 @@ export function AuthScreen({ onAuthenticated, runtime = false, allowSignup = tru
   return (
     <div className={runtime ? 'sb-runtime-login' : 'sb-login-page'}>
       <form className="sb-login-card" onSubmit={submit}>
-        <div className="sb-login-card-head"><img className="sb-login-mark" src="/logo-sb.png" alt="Scamatic Builder" /><ThemeToneToggle /></div>
+        <div className="sb-login-card-head"><img className="sb-login-mark" src="/logo-sb.png" alt="Scamatic Builder" /><ThemeToneSelect /></div>
         <p className="eyebrow">{runtime ? 'PRIVATE SCADA RUNTIME' : 'SCADA SCHEMATIC PLATFORM'}</p>
         <h1>{signingUp ? 'Create your account' : runtime ? 'Runtime access' : 'Welcome to Scamatic Builder'}</h1>
         <p>{signingUp ? 'Use your own email to create a private SCADA workspace.' : runtime ? 'Sign in with an account assigned to this project.' : 'Sign in securely with your own account.'}</p>

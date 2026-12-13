@@ -30,6 +30,7 @@ test('WinCC exports static, unbound widgets and Grindstone artwork without legac
   assert.equal('dataSources' in manifest, false)
   assert.equal(files.get('manifest.json').includes('legacy-tag'), false)
   assert.equal(files.get('manifest.json').includes('private.source'), false)
+  assert.equal(files.has('data-references.json'), false)
   assert.equal(artifact.componentCount, 4)
   assert.equal(artifact.graphicCount, 1)
   assert.equal(manifest.screen.items.find(item => item.kind === 'control-button').text, 'Open panel')
@@ -47,6 +48,86 @@ test('WinCC exports static, unbound widgets and Grindstone artwork without legac
     schema.components.push(component)
     return component
   }
+})
+
+test('WinCC packages imported reference text as a separate engineering guide', () => {
+  const schema = createProjectSchema({ id: 'wincc-reference', name: 'WinCC Reference', slug: 'wincc-reference' })
+  const gauge = createComponentInstance('gauge', { id: 'level', canvas: schema.project.canvas })
+  gauge.metadata.winccDataReference = { name: 'Tank level', dataType: 'number', unit: '%', path: 'private_topic' }
+  schema.components.push(gauge)
+  const artifact = exportWinccPackage({ schema, revision: 4 })
+  const files = zipEntries(Buffer.from(artifact.contentBase64, 'base64'))
+  assert.deepEqual(JSON.parse(files.get('data-references.json')), {
+    screen: 'SCAMATIC_Overview',
+    references: [{ screenObject: 'SB_Item_001', widgetName: gauge.name, name: 'Tank level', dataType: 'number', unit: '%' }],
+  })
+  assert.doesNotMatch(files.get('manifest.json'), /Tank level|private_topic/)
+})
+
+test('WinCC can export a legacy imported Gauge with out-of-range color zones', () => {
+  const schema = createProjectSchema({ id: 'legacy-wincc', name: 'Legacy WinCC', slug: 'legacy-wincc' })
+  const gauge = createComponentInstance('gauge', { id: 'legacy-gauge', canvas: schema.project.canvas })
+  Object.assign(gauge.properties, { min: 0, max: 10, rangeMode: 'custom', lowZoneEnd: 30, highZoneStart: 70, templateValue: 5 })
+  gauge.metadata.winccFlowKey = 'dashboard:legacy-gauge'
+  schema.components.push(gauge)
+  const artifact = exportWinccPackage({ schema, revision: 1 })
+  const manifest = JSON.parse(zipEntries(Buffer.from(artifact.contentBase64, 'base64')).get('manifest.json'))
+  assert.equal(manifest.screen.items[0].value, 5)
+  assert.equal(gauge.properties.highZoneStart, 70)
+})
+
+test('WinCC exports a pop-up screen in child order and connects its launcher to that screen', async () => {
+  const schema = createProjectSchema({ id: 'wincc-popup', name: 'WinCC Pop-up', slug: 'wincc-popup' })
+  const make = (type, id) => createComponentInstance(type, { id, canvas: schema.project.canvas })
+  const popup = make('control-popup', 'popup')
+  const gauge = make('gauge', 'gauge')
+  const button = make('control-button', 'button')
+  const hidden = make('indicator-lamp', 'hidden')
+  popup.properties = { ...popup.properties, label: 'Pump "A"', triggerLabel: 'Show pump', columns: 2 }
+  popup.children = [button.id, hidden.id, gauge.id]
+  gauge.metadata.winccDataReference = { name: 'Pressure', dataType: 'number', unit: 'bar' }
+  hidden.visible = false
+  schema.components = [gauge, popup, button, hidden]
+
+  const artifact = exportWinccPackage({ schema, revision: 9 })
+  const files = zipEntries(Buffer.from(artifact.contentBase64, 'base64'))
+  const manifest = JSON.parse(files.get('manifest.json'))
+  assert.equal(artifact.componentCount, 3)
+  assert.equal(manifest.screen.items.length, 1)
+  const [launcher] = manifest.screen.items
+  const [screen] = manifest.popupScreens
+  assert.equal(launcher.text, 'Show pump')
+  assert.equal(screen.name, 'SCAMATIC_Popup_001')
+  assert.equal(screen.width, 720)
+  assert.deepEqual(screen.items.map(item => item.kind), ['control-button', 'gauge'])
+  assert.ok(screen.items[0].x < screen.items[1].x)
+  assert.doesNotMatch(launcher.popupScript, /SetTag|Trace/)
+  assert.match(files.get('Generate-WinCCProject.ps1'), /Set-PopupButtonEvent \$native \$item\.popupScript/)
+  const references = JSON.parse(files.get('data-references.json')).references
+  assert.equal(references[0].screen, screen.name)
+  assert.equal(references[0].screenObject, screen.items[1].name)
+
+  const calls = []
+  const runOnTapped = new Function('HMIRuntime', launcher.popupScript)
+  runOnTapped({ UI: { SysFct: { OpenScreenInPopup: (...args) => calls.push(args) } } })
+  assert.deepEqual(calls, [['SB_Popup_001', screen.name, false, 'Pump "A"', 600, 456, false, './Screen']])
+  const scripts = files.get('scripts/wincc-template.js')
+  const handlers = await import('data:text/javascript;base64,' + Buffer.from(scripts).toString('base64'))
+  assert.equal(typeof handlers[launcher.name + '_OnTapped'], 'function')
+})
+
+test('WinCC permits static popup widgets and rejects slider or nested-popup children', () => {
+  const schema = createProjectSchema({ id: 'wincc-popup-input', name: 'WinCC Pop-up', slug: 'wincc-popup-input' })
+  const make = type => createComponentInstance(type, { id: type, canvas: schema.project.canvas })
+  const popup = make('control-popup')
+  const lamp = make('indicator-lamp')
+  const slider = make('tuning-slider')
+  schema.components = [popup, lamp, slider]
+  popup.children = [lamp.id]
+  assert.ok(validateProjectSchema(schema).some(issue => issue.code === 'popup.child.type'))
+  assert.equal(validateProjectSchema(schema, { templateOnly: true }).some(issue => issue.code === 'popup.child.type'), false)
+  popup.children.push(slider.id, popup.id)
+  assert.equal(validateProjectSchema(schema, { templateOnly: true }).filter(issue => issue.code === 'popup.child.type').length, 2)
 })
 
 function zipEntries(zip) {

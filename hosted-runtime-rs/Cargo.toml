@@ -1,0 +1,32 @@
+[package]
+name = "scamatic-hosted-runtime"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+anyhow = "1"
+argon2 = "0.5.3"
+axum = "0.8.9"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+mongodb = "=3.9.1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+ring = "0.17"
+rumqttc = { version = "0.25.1", default-features = false, features = ["use-rustls-no-provider"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.10"
+subtle = "2"
+tokio = { version = "1.53.1", features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tower-http = { version = "0.6", features = ["fs"] }
+url = "2"
+
+[profile.release]
+lto = true
+strip = true

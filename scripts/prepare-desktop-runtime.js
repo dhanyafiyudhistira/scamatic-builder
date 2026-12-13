@@ -42,6 +42,15 @@ cpSync(resolve(workspaceRoot, 'scripts', 'rotate-connector-master-key.js'), reso
 for (const file of ['package.json', 'package-lock.json', 'LICENSE']) {
   cpSync(resolve(workspaceRoot, file), resolve(stageRoot, file))
 }
+const hostedRust = resolve(workspaceRoot, 'hosted-runtime-rs')
+const stagedHostedRust = resolve(stageRoot, 'hosted-runtime-rs')
+mkdirSync(resolve(stagedHostedRust, 'src'), { recursive: true })
+for (const name of ['Cargo.toml', 'Cargo.lock', 'Dockerfile', 'compose.yaml', 'DEPLOY.md']) {
+  cpSync(resolve(hostedRust, name), resolve(stagedHostedRust, name))
+}
+for (const name of readdirSync(resolve(hostedRust, 'src')).filter(name => /^[a-z_]+\.rs$/.test(name))) {
+  cpSync(resolve(hostedRust, 'src', name), resolve(stagedHostedRust, 'src', name))
+}
 cpSync(resolve(workspaceRoot, 'src-tauri', 'runtime.env.example'), resolve(stageRoot, 'runtime.env.example'))
 cpSync(nodeSource, resolve(stageRoot, 'node.exe'))
 cpSync(isaacSource, resolve(stageRoot, 'scamatic-data-plane.exe'))

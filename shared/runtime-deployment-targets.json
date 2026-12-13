@@ -1,4 +1,15 @@
 {
+  "axum": {
+    "label": "Linux container · Rust / Axum + Tokio",
+    "configFile": "Dockerfile",
+    "actions": {
+      "start": {
+        "label": "Start hosted runtime with Docker Compose",
+        "effect": "Builds and starts the Rust runtime using the configured target database and HTTPS origin.",
+        "commands": [["docker", "compose", "up", "-d", "--build"]]
+      }
+    }
+  },
   "node": {
     "label": "Regular hosting / Node.js",
     "configFile": "Dockerfile",

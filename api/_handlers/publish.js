@@ -118,7 +118,7 @@ export function publishedEnvironmentRef(schema) {
 
 async function validateConnectorReadiness(schema, project, workspaceId) {
   if (runtimeProfile(schema) === 'simulation') return []
-  const sources = (schema.dataSources || []).filter(source => source.type !== 'mock')
+  const sources = (schema.dataSources || []).filter(source => source.type === 'thingsboard')
   if (!sources.length) return []
   if (process.env.CONNECTOR_PLATFORM_ENABLED !== 'true') return [{ severity: 'error', code: 'connector.feature_disabled', message: 'Connector platform feature flag is disabled.', path: 'dataSources' }]
   const executionMode = connectorExecutionMode()

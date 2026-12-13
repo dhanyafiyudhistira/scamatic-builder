@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { buildChartModel, buildSeriesPath, buildSeriesRangePath, chartPointPosition } from '../../shared/chart-data.js'
 
 const PLOT = Object.freeze({ x: 92, y: 34, width: 870, height: 420 })
+const SERIES_INK = 'var(--sb-chart-series-ink, var(--sb-chart-series-color))'
 
 export function TelemetryChart({ tags = [], histories = {}, properties = {} }) {
   const model = useMemo(() => buildChartModel(tags, histories, properties), [histories, properties, tags])
@@ -22,7 +23,7 @@ export function TelemetryChart({ tags = [], histories = {}, properties = {} }) {
             const latest = series.points.at(-1)
             return (
               <div key={series.id}>
-                <i style={{ borderColor: series.color }} />
+                <i style={{ '--sb-chart-series-color': series.color, borderColor: SERIES_INK }} />
                 <span>{series.name}</span>
                 <strong>{latest ? formatNumber(latest.value) : '--'}{series.unit ? ` ${series.unit}` : ''}</strong>
               </div>
@@ -56,12 +57,12 @@ export function TelemetryChart({ tags = [], histories = {}, properties = {} }) {
             <text className="sb-chart-axis-title" x={PLOT.x + PLOT.width / 2} y={PLOT.y + PLOT.height + 56} textAnchor="middle">TIME</text>
             <text className="sb-chart-axis-title" x="22" y={PLOT.y + PLOT.height / 2} textAnchor="middle" transform={`rotate(-90 22 ${PLOT.y + PLOT.height / 2})`}>VALUE</text>
             {model.series.map(series => (
-              <g key={series.id}>
-                {series.points.some(point => point.min !== point.max) && <path className="sb-chart-series-range" d={buildSeriesRangePath(series.points, model, PLOT)} stroke={series.color} />}
-                {series.points.length > 1 && <path className="sb-chart-series-line" d={buildSeriesPath(series.points, model, PLOT)} stroke={series.color} />}
+              <g key={series.id} className="sb-chart-series" style={{ '--sb-chart-series-color': series.color }}>
+                {series.points.some(point => point.min !== point.max) && <path className="sb-chart-series-range" d={buildSeriesRangePath(series.points, model, PLOT)} stroke={SERIES_INK} />}
+                {series.points.length > 1 && <path className="sb-chart-series-line" d={buildSeriesPath(series.points, model, PLOT)} stroke={SERIES_INK} />}
                 {series.points.slice(-1).map((point, index) => {
                   const position = chartPointPosition(point, model, PLOT)
-                  return <circle className="sb-chart-series-point" key={`${point.timestamp}-${index}`} cx={position.x} cy={position.y} r="4" fill={series.color}><title>{pointTitle(series, point)}</title></circle>
+                  return <circle className="sb-chart-series-point" key={`${point.timestamp}-${index}`} cx={position.x} cy={position.y} r="4" fill={SERIES_INK}><title>{pointTitle(series, point)}</title></circle>
                 })}
               </g>
             ))}

@@ -6,8 +6,7 @@ import { requireProjectPermission, PERMISSIONS } from '../_lib/authorization.js'
 import { enforceRateLimit } from '../_lib/security.js'
 import { Project, ProjectDraft, ProjectVersion, ScadaAsset, Connector, ConnectorEnvironment, AuditEvent } from '../_lib/models.js'
 import { createDeployment } from '../../hosted-runtime/contract.js'
-import deploymentTargets from '../../shared/runtime-deployment-targets.json' with { type: 'json' }
-import { exportRuntimePackage } from '../../hosted-runtime/export-package.js'
+import { AXUM_TARGET, exportRuntimePackage } from '../../hosted-runtime/export-package.js'
 import { referencedDesignAssetIds } from '../_lib/design-assets.js'
 import { runtimeProfile } from '../../shared/runtime-profile.js'
 import { projectOutputTarget, WINCC_OUTPUT_TARGET } from '../../shared/project-type.js'
@@ -21,8 +20,8 @@ export default async function handler(req, res) {
   if (!requireCsrf(req, res, principal)) return
   if (!(await enforceRateLimit(req, res, 'runtime-export', { limit: 5, windowMs: 60_000, identity: principal.id }))) return
   const projectId = String(req.body?.projectId || '')
-  const target = String(req.body?.target || 'node')
-  if (target !== WINCC_OUTPUT_TARGET && !Object.hasOwn(deploymentTargets, target)) return res.status(400).json({ error: 'Unknown export target.' })
+  const target = String(req.body?.target || AXUM_TARGET)
+  if (target !== WINCC_OUTPUT_TARGET && target !== AXUM_TARGET) return res.status(400).json({ error: 'Hosted runtime deployment requires the Rust Axum target.', code: 'RUNTIME_AXUM_REQUIRED' })
   try {
     await connectMongo()
     const project = await Project.findById(projectId).lean()

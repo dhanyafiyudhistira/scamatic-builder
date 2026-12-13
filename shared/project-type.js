@@ -5,7 +5,8 @@ export const PROJECT_TYPES = Object.freeze([SCADA_PROJECT_TYPE, IOT_DASHBOARD_PR
 export const WINCC_OUTPUT_TARGET = 'wincc-unified'
 export const DEFAULT_OUTPUT_TARGET = 'scamatic'
 export const SCADA_OUTPUT_TARGETS = Object.freeze([DEFAULT_OUTPUT_TARGET, WINCC_OUTPUT_TARGET])
-export const WINCC_TEMPLATE_COMPONENT_TYPES = Object.freeze(['text-label', 'indicator-lamp', 'value-span', 'gauge', 'control-button'])
+export const WINCC_POPUP_CHILD_TYPES = new Set(['text-label', 'indicator-lamp', 'value-span', 'gauge', 'control-button'])
+export const WINCC_TEMPLATE_COMPONENT_TYPES = Object.freeze([...WINCC_POPUP_CHILD_TYPES, 'control-popup'])
 
 export function projectOutputTarget(project) {
   return projectTypeOf(project) === SCADA_PROJECT_TYPE && project?.outputTarget === WINCC_OUTPUT_TARGET

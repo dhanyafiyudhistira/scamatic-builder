@@ -2887,7 +2887,7 @@ dependencies = [
 
 [[package]]
 name = "scamatic-desktop"
-version = "0.2.38"
+version = "0.2.47"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -2905,10 +2905,18 @@ dependencies = [
 
 [[package]]
 name = "scamatic-runtime-service"
-version = "0.2.38"
+version = "0.2.47"
 dependencies = [
  "windows-service",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "scamatic-wincc-flow"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

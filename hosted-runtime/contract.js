@@ -10,7 +10,7 @@ import { sanitizeSvg } from '../api/_lib/svg.js'
 
 export const RUNTIME_PACKAGE_FORMAT = 'scamatic-runtime-bundle/v1'
 export const RUNTIME_FILES_FORMAT = 'scamatic-runtime-files/v1'
-export const RUNTIME_PACKAGE_ENGINE = '0.2.38'
+export const RUNTIME_PACKAGE_ENGINE = '0.2.47'
 export const MAX_EXPORT_ZIP_BYTES = 3 * 1024 * 1024
 export const sha256 = value => createHash('sha256').update(value).digest('hex')
 export const digestJson = value => sha256(JSON.stringify(value))
@@ -43,7 +43,9 @@ export function exportRuntimeSchema(input) {
   const schema = {
     schemaVersion: input.schemaVersion,
     project: safeData(pick(input.project, ['id', 'name', 'slug', 'projectType', 'runtimeProfile', 'canvas', 'svgAssetId', 'dashboardLayout'])),
-    dataSources: (input.dataSources || []).map(source => safeData(pick(source, ['id', 'type', 'connectorRef', 'environmentRef']))),
+    dataSources: (input.dataSources || []).map(source => safeData(pick(source, source.type === 'mqtt'
+      ? ['id', 'type', 'environmentRef', 'mqttTopic']
+      : ['id', 'type', 'connectorRef', 'environmentRef']))),
     tags: (input.tags || []).map(tag => safeData(pick(tag, ['id', 'name', 'sourceId', 'path', 'dataType', 'access', 'unit', 'enumValues', 'staleAfterMs', 'freshnessMode', 'adaptiveFreshness', 'engineering', 'writeConstraints', 'numberFormat', 'initialValue', 'alarmRule']))),
     components: (input.components || []).map(component => {
       const permitted = component.type === MARKUP_TYPE ? markupPropertyKeys : propertyKeys
@@ -53,7 +55,6 @@ export function exportRuntimeSchema(input) {
       return safeData(pick(component, ['id', 'type', 'name', 'position', 'responsivePositions', 'zIndex', 'visible', 'locked', 'binding', 'properties', 'children']))
     }),
   }
-  if (schema.dataSources.some(source => !['thingsboard', 'mock'].includes(source.type))) throw new Error('Hosted trial supports ThingsBoard and mock sources only.')
   const errors = validateProjectSchema(schema, { requireAsset: projectRequiresSchematicAsset(schema) }).filter(issue => issue.severity === 'error')
   if (errors.length) throw Object.assign(new Error(`Runtime export validation failed: ${errors[0].message}`), { issues: errors })
   return schema

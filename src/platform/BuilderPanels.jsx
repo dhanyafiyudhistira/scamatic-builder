@@ -6,6 +6,8 @@ import { CONTROL_POPUP_CHILD_TYPES, CONTROL_POPUP_MAX_CHILDREN, popupOwnerMap, r
 import { tagUsageCounts } from '../../shared/tag-bindings.js'
 import { numericEngineering, numericFormatMode, numericWriteConstraints, resolveGaugeZones, resolveNumericRange } from '../../shared/numeric-tag-config.js'
 import { describeAlarmRule, normalizeNumericAlarmRule, numericAlarmRule } from '../../shared/alarm.js'
+import { describeWinccReference, winccDataReference } from '../../shared/wincc-flow.js'
+import { WINCC_POPUP_CHILD_TYPES } from '../../shared/project-type.js'
 
 const GrindstoneComponentList = lazy(() => import('./MarkupSymbols.jsx')
   .then(module => ({ default: module.GrindstoneComponentList })))
@@ -48,7 +50,7 @@ export function TagManager({ schema, values, onSchemaChange, onValuesChange }) {
     event.preventDefault()
     const name = draftTag.name.trim() || `Mock ${draftTag.dataType} ${schema.tags.length + 1}`
     const source = schema.dataSources.find(item => item.id === draftTag.sourceId) || schema.dataSources[0]
-    const prefix = source?.type === 'mock' ? 'mock' : 'tb'
+    const prefix = source?.type === 'mqtt' ? 'mqtt' : source?.type === 'thingsboard' ? 'tb' : 'mock'
     const base = `${prefix}.${slugPart(name) || draftTag.dataType}`
     let id = base
     let suffix = 2
@@ -90,7 +92,7 @@ export function TagManager({ schema, values, onSchemaChange, onValuesChange }) {
       <form className="sb-tag-create" onSubmit={addTag}>
         <input aria-label="New tag name" placeholder="Tag name" value={draftTag.name} onChange={event => setDraftTag(previous => ({ ...previous, name: event.target.value }))} />
         <select aria-label="New tag source" value={draftTag.sourceId} onChange={event => setDraftTag(previous => ({ ...previous, sourceId: event.target.value }))}>{schema.dataSources.map(source => <option value={source.id} key={source.id}>{source.id} · {source.type}</option>)}</select>
-        {schema.dataSources.find(source => source.id === draftTag.sourceId)?.type !== 'mock' && <input aria-label="ThingsBoard telemetry key" placeholder="Telemetry key" value={draftTag.path} onChange={event => setDraftTag(previous => ({ ...previous, path: event.target.value }))} required />}
+        {schema.dataSources.find(source => source.id === draftTag.sourceId)?.type !== 'mock' && <input aria-label="Telemetry key" placeholder="Telemetry key" value={draftTag.path} onChange={event => setDraftTag(previous => ({ ...previous, path: event.target.value }))} required />}
         <div className="sb-form-grid">
           <select aria-label="New tag data type" value={draftTag.dataType} onChange={event => setDraftTag(previous => ({ ...previous, dataType: event.target.value }))}>
             <option value="boolean">Boolean</option><option value="number">Number</option><option value="string">String</option><option value="enum">Enum</option><option value="datetime">Datetime</option>
@@ -277,19 +279,22 @@ export function ComponentInspector({ component, components = [], tags, directThi
       ? compatible.filter(tag => ['read', 'read-write'].includes(tag.access))
     : compatible
   const boundTag = tags.find(tag => tag.id === component.binding?.tagId)
+  const dataReference = templateOnly ? winccDataReference(component.metadata?.winccDataReference) : null
+  const popupOwner = templateOnly ? popupOwnerMap(components).get(component.id) : null
   return (
     <div className="sb-inspector">
       <label>Name<input value={component.name} onChange={event => onChange({ name: event.target.value })} /></label>
       {!['text-label', 'design-image', MARKUP_TYPE].includes(component.type) && <label>Label<input value={component.properties?.label || ''} onChange={event => setProperty('label', event.target.value)} /></label>}
       {!templateOnly && !['text-label', 'design-image', 'chart', 'control-popup', MARKUP_TYPE].includes(component.type) && <label>Tag binding<select value={component.binding?.tagId || ''} onChange={event => onChange({ binding: { tagId: event.target.value || null } })}><option value="">Unbound</option>{availableTags.map(tag => <option value={tag.id} key={tag.id}>{tag.name} · {tag.dataType}</option>)}</select></label>}
-      <div className="sb-form-grid">
+      {dataReference && <div className="sb-wincc-data-reference"><strong>Data reference</strong><span>{describeWinccReference(dataReference)}</span></div>}
+      {popupOwner ? <button type="button" onClick={() => onSelectChild?.(popupOwner)}>Back to pop-up settings</button> : <div className="sb-form-grid">
         <NumberField label="X" value={component.position.x} onChange={value => setPosition('x', value)} />
         <NumberField label="Y" value={component.position.y} onChange={value => setPosition('y', value)} />
         <NumberField label="Width" value={component.position.width} min={24} onChange={value => setPosition('width', value)} />
         <NumberField label="Height" value={component.position.height} min={24} onChange={value => setPosition('height', value)} />
         <NumberField label="Rotation" value={component.position.rotation} onChange={value => setPosition('rotation', value)} />
         <NumberField label="Layer" value={component.zIndex || 1} min={1} onChange={value => onChange({ zIndex: value })} />
-      </div>
+      </div>}
       <label className="sb-check"><input type="checkbox" checked={component.visible !== false} onChange={event => onChange({ visible: event.target.checked })} /> Visible</label>
       <label className="sb-check"><input type="checkbox" checked={Boolean(component.locked)} onChange={event => onChange({ locked: event.target.checked })} /> Locked</label>
       {templateOnly && <WinccTemplateProperties component={component} setProperty={setProperty} />}
@@ -302,7 +307,7 @@ export function ComponentInspector({ component, components = [], tags, directThi
       {!templateOnly && component.type === 'control-button' && <ButtonProperties component={component} tags={tags} setProperty={setProperty} />}
       {!templateOnly && component.type === 'tuning-slider' && <TuningProperties component={component} tag={boundTag} tags={tags} setProperty={setProperty} setProperties={setProperties} />}
       {!templateOnly && component.type === 'operation-shifter' && <OperationShifterProperties component={component} components={components} tags={tags} directThingsBoard={directThingsBoard} setProperty={setProperty} />}
-      {!templateOnly && component.type === 'control-popup' && <PopupProperties component={component} components={components} setProperty={setProperty} onAddChild={onAddPopupChild} onCreateChild={onCreatePopupChild} onDetachChild={onDetachPopupChild} onReorderChild={onReorderPopupChild} onSelectChild={onSelectChild} />}
+      {component.type === 'control-popup' && <PopupProperties component={component} components={components} templateOnly={templateOnly} setProperty={setProperty} onAddChild={onAddPopupChild} onCreateChild={onCreatePopupChild} onDetachChild={onDetachPopupChild} onReorderChild={onReorderPopupChild} onSelectChild={onSelectChild} />}
       {!templateOnly && component.type === 'chart' && <ChartProperties component={component} tags={availableTags} setProperty={setProperty} onChange={onChange} />}
       {component.type === 'text-label' && <TextProperties component={component} setProperty={setProperty} />}
       {component.type === 'design-image' && <DesignImageProperties component={component} setProperty={setProperty} />}
@@ -369,12 +374,15 @@ function DesignImageProperties({ component, setProperty }) {
   )
 }
 
-function PopupProperties({ component, components, setProperty, onAddChild, onCreateChild, onDetachChild, onReorderChild, onSelectChild }) {
+function PopupProperties({ component, components, templateOnly, setProperty, onAddChild, onCreateChild, onDetachChild, onReorderChild, onSelectChild }) {
   const [candidateId, setCandidateId] = useState('')
+  const [newType, setNewType] = useState('control-button')
+  const childTypes = templateOnly ? WINCC_POPUP_CHILD_TYPES : CONTROL_POPUP_CHILD_TYPES
+  const contentName = templateOnly ? 'widget' : 'control'
   const owners = popupOwnerMap(components)
   const byId = new Map(components.map(item => [item.id, item]))
   const children = (Array.isArray(component.children) ? component.children : []).map(id => byId.get(id)).filter(Boolean)
-  const available = components.filter(item => CONTROL_POPUP_CHILD_TYPES.has(item.type) && !owners.has(item.id))
+  const available = components.filter(item => childTypes.has(item.type) && !owners.has(item.id))
   const full = children.length >= CONTROL_POPUP_MAX_CHILDREN
   const add = () => {
     if (!candidateId || full) return
@@ -388,18 +396,23 @@ function PopupProperties({ component, components, setProperty, onAddChild, onCre
         <NumberField label="Columns" value={component.properties?.columns ?? 2} min={1} max={3} onChange={value => setProperty('columns', value)} />
         <NumberField label="Dialog width" value={component.properties?.dialogWidth ?? 720} min={360} max={1200} onChange={value => setProperty('dialogWidth', value)} />
       </div>
-      <label className="sb-check"><input type="checkbox" checked={component.properties?.closeOnBackdrop !== false} onChange={event => setProperty('closeOnBackdrop', event.target.checked)} /> Close when backdrop is clicked</label>
+      {!templateOnly && <label className="sb-check"><input type="checkbox" checked={component.properties?.closeOnBackdrop !== false} onChange={event => setProperty('closeOnBackdrop', event.target.checked)} /> Close when backdrop is clicked</label>}
       <div className="sb-popup-add-existing">
-        <select aria-label="Existing control to add" value={candidateId} onChange={event => setCandidateId(event.target.value)} disabled={full || available.length === 0}>
-          <option value="">{available.length ? 'Choose existing control…' : 'No unassigned controls'}</option>
+        <select aria-label={`Existing ${contentName} to add`} value={candidateId} onChange={event => setCandidateId(event.target.value)} disabled={full || available.length === 0}>
+          <option value="">{available.length ? `Choose existing ${contentName}…` : `No unassigned ${contentName}s`}</option>
           {available.map(item => <option key={item.id} value={item.id}>{item.name} · {COMPONENT_REGISTRY[item.type]?.label}</option>)}
         </select>
         <button type="button" onClick={add} disabled={!candidateId || full}>+ Add</button>
       </div>
-      <div className="sb-popup-create-actions">
+      {templateOnly ? <div className="sb-popup-add-existing">
+        <select aria-label="New pop-up widget type" value={newType} disabled={full} onChange={event => setNewType(event.target.value)}>
+          {[...childTypes].map(type => <option key={type} value={type}>{COMPONENT_REGISTRY[type].label}</option>)}
+        </select>
+        <button type="button" onClick={() => onCreateChild?.(component.id, newType)} disabled={full}>+ New widget</button>
+      </div> : <div className="sb-popup-create-actions">
         <button type="button" onClick={() => onCreateChild?.(component.id, 'control-button')} disabled={full}>+ New Button</button>
         <button type="button" onClick={() => onCreateChild?.(component.id, 'tuning-slider')} disabled={full}>+ New Slider</button>
-      </div>
+      </div>}
       <div className="sb-popup-child-list">
         {children.map((child, index) => (
           <div key={child.id}>
@@ -409,9 +422,9 @@ function PopupProperties({ component, components, setProperty, onAddChild, onCre
             <button type="button" onClick={() => onDetachChild?.(component.id, child.id)}>Detach</button>
           </div>
         ))}
-        {children.length === 0 && <p className="sb-muted">No controls yet. Add an existing control or create one directly.</p>}
+        {children.length === 0 && <p className="sb-muted">Add an existing {contentName} or create one in this pop-up.</p>}
       </div>
-      <small>{children.length}/{CONTROL_POPUP_MAX_CHILDREN} controls · Sliders span the full row at runtime.</small>
+      <small>{children.length}/{CONTROL_POPUP_MAX_CHILDREN} {contentName}s{!templateOnly && ' · Sliders span the full row at runtime.'}</small>
     </InspectorGroup>
   )
 }
@@ -747,6 +760,7 @@ function sourceOptionLabel(source) {
   if (source.type === 'mock') return 'Mock'
   const suffix = String(source.id || '').slice(-6)
   if (source.type === 'thingsboard') return `TB · ${suffix}`
+  if (source.type === 'mqtt') return `MQTT · ${source.mqttTopic || suffix}`
   return `${source.type || 'Source'} · ${suffix}`
 }
 function slugPart(value) { return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 60) }

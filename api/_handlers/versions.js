@@ -5,7 +5,8 @@ import { requireCsrf, requirePrincipal } from '../_lib/auth.js'
 import { PERMISSIONS, requireProjectPermission } from '../_lib/authorization.js'
 import { requestId } from '../_lib/security.js'
 import { migrateProjectSchema } from '../../shared/project-schema.js'
-import { projectRequiresSchematicAsset } from '../../shared/project-type.js'
+import { projectRequiresSchematicAsset, projectOutputTarget, WINCC_OUTPUT_TARGET } from '../../shared/project-type.js'
+import { DESIGN_IMAGE_TYPE, publicDesignAssets, referencedDesignAssetIds } from '../_lib/design-assets.js'
 
 export default async function handler(req, res) {
   const principal = await requirePrincipal(req, res)
@@ -17,9 +18,7 @@ export default async function handler(req, res) {
   if (!project) return res.status(404).json({ error: 'Project not found.' })
 
   if (req.method === 'GET') {
-    if (!(await requireProjectPermission(principal, res, project, PERMISSIONS.BUILDER_READ))) return
-    const versions = await ProjectVersion.find({ projectId }).sort({ version: -1 }).select({ schema: 0 }).limit(100).lean()
-    return res.status(200).json({ activeVersionId: project.activeVersionId, versions: versions.map(publicVersion) })
+    return readProjectVersions(req, res, principal, project)
   }
 
   if (req.method === 'POST') {
@@ -54,6 +53,70 @@ export default async function handler(req, res) {
   }
   res.setHeader('Allow', 'GET, POST')
   return res.status(405).json({ error: `Method ${req.method} not allowed` })
+}
+
+export async function readProjectVersions(req, res, principal, project) {
+  if (!(await requireProjectPermission(principal, res, project, PERMISSIONS.BUILDER_READ))) return
+  if (req.query?.view === 'active-review') return sendActiveReview(project, res)
+  const projectId = String(project._id || project.id)
+  const versions = await ProjectVersion.find({ projectId }).sort({ version: -1 }).select({ schema: 0 }).limit(100).lean()
+  return res.status(200).json({ activeVersionId: project.activeVersionId, versions: versions.map(publicVersion) })
+}
+
+async function sendActiveReview(project, res) {
+  res.setHeader('Cache-Control', 'private, no-store')
+  if (projectOutputTarget(project) === WINCC_OUTPUT_TARGET) {
+    return res.status(409).json({ error: 'WinCC templates use the WinCC export workflow.', code: 'REVIEW_UNSUPPORTED_TARGET' })
+  }
+  try {
+    const snapshot = await loadActiveReviewSnapshot(project)
+    return res.status(200).json({ snapshot })
+  } catch (error) {
+    if (error.code === 'VERSION_MISSING' || error.code === 'REVIEW_ASSET_UNAVAILABLE') {
+      return res.status(409).json({ error: error.message, code: error.code })
+    }
+    return res.status(500).json({ error: 'Unable to load the active version for review.' })
+  }
+}
+
+async function loadActiveReviewSnapshot(project) {
+  if (!project.activeVersionId) return null
+  const projectId = String(project._id || project.id)
+  const version = await ProjectVersion.findOne({ _id: project.activeVersionId, projectId })
+    .select({ version: 1, schema: 1, assetId: 1, assetChecksum: 1 }).lean()
+  if (!version || version.schema?.project?.id !== projectId) {
+    throw Object.assign(new Error('The active published snapshot is unavailable.'), { code: 'VERSION_MISSING' })
+  }
+
+  const schema = migrateProjectSchema(version.schema)
+  const assetId = version.assetId || schema.project.svgAssetId
+  const designIds = referencedDesignAssetIds(schema)
+  const [schematic, elements] = await Promise.all([
+    assetId
+      ? ScadaAsset.findOne({ _id: assetId, projectId }).select({ kind: 1, content: 1 }).lean()
+      : null,
+    designIds.length
+      ? ScadaAsset.find({ _id: { $in: designIds }, projectId, kind: DESIGN_IMAGE_TYPE }).select({ projectId: 1, metadata: 1 }).lean()
+      : [],
+  ])
+
+  const needsSchematic = Boolean(assetId || version.assetChecksum || projectRequiresSchematicAsset(schema))
+  if (needsSchematic && (!schematic?.content || schematic.kind === DESIGN_IMAGE_TYPE ||
+    (version.assetChecksum && createHash('sha256').update(schematic.content).digest('hex') !== version.assetChecksum))) {
+    throw Object.assign(new Error('The published schematic is missing or failed its integrity check.'), { code: 'REVIEW_ASSET_UNAVAILABLE' })
+  }
+  if (elements.length !== designIds.length) {
+    throw Object.assign(new Error('A design image in the published snapshot is unavailable.'), { code: 'REVIEW_ASSET_UNAVAILABLE' })
+  }
+
+  return {
+    id: String(version._id),
+    version: version.version,
+    schema,
+    schematicId: assetId || null,
+    svg: schematic?.content || null,
+    designAssets: publicDesignAssets(elements),
+  }
 }
 
 function publicVersion(version) { return { id: version._id, version: version.version, checksum: version.checksum, message: version.message, draftRevision: version.draftRevision, restoredFromVersionId: version.restoredFromVersionId, restoredFromVersion: version.restoredFromVersion, environmentRef: version.environmentRef, createdBy: version.createdBy, createdAt: version.createdAt } }

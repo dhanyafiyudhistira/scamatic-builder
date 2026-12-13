@@ -29,6 +29,8 @@ export function RuntimeCanvas({
   onLoadChartHistory,
   selectedIds = [],
   editable = false,
+  reviewOnly = false,
+  isolateSchematic = false,
   templateOnly = false,
   boardTone,
   zoom = 1,
@@ -67,6 +69,9 @@ export function RuntimeCanvas({
   const commandHandlerRef = useRef(onCommand)
   commandHandlerRef.current = onCommand
   const responsive = responsiveDashboardEnabled(schema)
+  // Render each schematic in its own SVG image document so matching IDs in
+  // the two versions cannot share gradients, masks or other references.
+  const isolatedSchematic = useMemo(() => (reviewOnly || isolateSchematic) && svg ? `data:image/svg+xml,${encodeURIComponent(svg)}` : null, [reviewOnly, isolateSchematic, svg])
   const explicitBreakpoint = DASHBOARD_BREAKPOINTS.includes(responsiveBreakpoint) ? responsiveBreakpoint : null
   const activeBreakpoint = responsive ? (explicitBreakpoint || automaticBreakpoint) : 'desktop'
   const responsiveLayout = useMemo(() => resolveResponsiveDashboard(schema, activeBreakpoint), [activeBreakpoint, schema])
@@ -281,7 +286,7 @@ export function RuntimeCanvas({
   }
 
   const iotDashboard = isIotDashboardProject(schema)
-  const showEmptyHint = !markupWorkspace && (templateOnly
+  const showEmptyHint = !reviewOnly && !markupWorkspace && (templateOnly
     ? !rootComponents.some(component => component.visible !== false)
     : !iotDashboard || !rootComponents.some(component => isMarkupLayer(component) && component.visible !== false))
   return (
@@ -289,6 +294,7 @@ export function RuntimeCanvas({
       <div
         ref={canvasRef}
         className={`sb-logical-canvas ${editable ? 'is-editable' : ''} ${editable && showGrid ? 'show-grid' : ''} ${fileDragOver ? 'is-file-dragover' : ''} ${boardTone ? `board-tone-${boardTone}` : ''}`}
+        inert={reviewOnly ? '' : undefined}
         style={{
           aspectRatio: `${canvas.width}/${canvas.height}`,
           background: boardTone ? (boardTone === 'light' ? '#f2f3ef' : markupWorkspace ? '#151719' : '#101418') : canvas.background,
@@ -318,7 +324,9 @@ export function RuntimeCanvas({
           if (file) onDesignFileDrop(file, pointerToLogical(event, event.currentTarget.getBoundingClientRect(), canvas))
         }}
       >
-        {svg
+        {isolatedSchematic
+          ? <img className="sb-svg-background" src={isolatedSchematic} alt="" draggable={false} />
+          : svg
           ? <div className="sb-svg-background" aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />
           : showEmptyHint && <div className="sb-empty-canvas">{templateOnly ? 'Add components to design your WinCC screen' : iotDashboard ? 'Add widgets or connect ThingsBoard telemetry to begin' : 'Upload an SVG schematic to begin'}</div>}
         {editable && fileDragOver && <div className="sb-canvas-file-drop" aria-hidden="true"><strong>DROP IMAGE HERE</strong><span>PNG, JPG, or SVG · positioned at your cursor</span></div>}
@@ -340,6 +348,7 @@ export function RuntimeCanvas({
             value={value}
             quality={quality}
             templateOnly={templateOnly}
+            reviewOnly={reviewOnly}
             selected={selected}
             selectedCount={selectedIds.length}
             editable={editable}
@@ -376,6 +385,7 @@ export function RuntimeCanvas({
         {!editable && openPopup?.type === 'control-popup' && (
           <ControlPopupDialog
             component={openPopup}
+            templateOnly={templateOnly}
             childComponents={(Array.isArray(openPopup.children) ? openPopup.children : []).map(childId => componentById.get(childId)).filter(child => child && child.visible !== false)}
             tags={tags}
             values={values}
@@ -404,6 +414,7 @@ const RuntimeOverlay = memo(function RuntimeOverlay({
   value,
   quality,
   templateOnly,
+  reviewOnly,
   selected,
   selectedCount,
   editable,
@@ -456,6 +467,7 @@ const RuntimeOverlay = memo(function RuntimeOverlay({
           value={value}
           quality={quality}
           templateOnly={templateOnly}
+          reviewOnly={reviewOnly}
           chartTags={chartTags}
           editable={editable}
           actorRole={actorRole}
@@ -539,7 +551,7 @@ class RuntimeComponentBoundary extends Component {
   render() { return this.state.failed ? <div className="sb-runtime-component-error" role="status"><strong>COMPONENT ERROR</strong><span>{this.props.componentName}</span></div> : this.props.children }
 }
 
-function RuntimeComponent({ component, layoutPosition, designAsset, tag, value, quality, chartTags, editable, templateOnly = false, actorRole, onCommand, commandResult, onExpandChart, onOpenPopup, commandConnectionAvailable, operationMode = 'manual', onOperationModeChange, operationLockLabel = '' }) {
+function RuntimeComponent({ component, layoutPosition, designAsset, tag, value, quality, chartTags, editable, reviewOnly = false, templateOnly = false, actorRole, onCommand, commandResult, onExpandChart, onOpenPopup, commandConnectionAvailable, operationMode = 'manual', onOperationModeChange, operationLockLabel = '' }) {
   const properties = component.properties || {}
   const qualityLabel = quality !== 'good' ? quality.toUpperCase() : null
 
@@ -567,7 +579,7 @@ function RuntimeComponent({ component, layoutPosition, designAsset, tag, value, 
   }
 
   if (component.type === 'alarm') {
-    return <AlarmComponent component={component} tag={tag} value={value} quality={quality} editable={editable} />
+    return <AlarmComponent component={component} tag={tag} value={value} quality={quality} editable={editable || reviewOnly} />
   }
 
   if (component.type === 'value-span') {
@@ -633,7 +645,7 @@ function RuntimeComponent({ component, layoutPosition, designAsset, tag, value, 
         }}
       >
         <strong>{properties.triggerLabel || properties.label || component.name || 'OPEN CONTROLS'}</strong>
-        <span>{Array.isArray(component.children) ? component.children.length : 0} CONTROLS</span>
+        {!templateOnly && <span>{Array.isArray(component.children) ? component.children.length : 0} CONTROLS</span>}
       </button>
     )
   }
@@ -1028,7 +1040,7 @@ export function GaugeComponent({ component, tag, value, quality = 'good', templa
   )
 }
 
-function ControlPopupDialog({ component, childComponents, tags, values, qualities, actorRole, onCommand, commandResults, commandConnectionAvailable, operationModes, onOperationModeChange, operationLockFor, onClose }) {
+function ControlPopupDialog({ component, templateOnly, childComponents, tags, values, qualities, actorRole, onCommand, commandResults, commandConnectionAvailable, operationModes, onOperationModeChange, operationLockFor, onClose }) {
   const dialogRef = useRef(null)
   const closeRef = useRef(null)
   const properties = component.properties || {}
@@ -1060,7 +1072,7 @@ function ControlPopupDialog({ component, childComponents, tags, values, qualitie
       className="sb-control-popup-backdrop"
       onPointerDown={event => {
         event.stopPropagation()
-        if (event.target === event.currentTarget && properties.closeOnBackdrop !== false) onClose()
+        if (!templateOnly && event.target === event.currentTarget && properties.closeOnBackdrop !== false) onClose()
       }}
     >
       <section
@@ -1074,7 +1086,7 @@ function ControlPopupDialog({ component, childComponents, tags, values, qualitie
         onPointerDown={event => event.stopPropagation()}
       >
         <header>
-          <div><span>OPERATOR CONTROL MENU</span><strong>{properties.label || component.name || 'CONTROLS'}</strong></div>
+          <div>{!templateOnly && <span>OPERATOR CONTROL MENU</span>}<strong>{properties.label || component.name || 'CONTROLS'}</strong></div>
           <button ref={closeRef} type="button" onClick={onClose} aria-label="Close control menu">× Close</button>
         </header>
         <div className="sb-control-popup-grid">
@@ -1092,6 +1104,7 @@ function ControlPopupDialog({ component, childComponents, tags, values, qualitie
                     quality={quality}
                     chartTags={[]}
                     editable={false}
+                    templateOnly={templateOnly}
                     actorRole={actorRole}
                     onCommand={onCommand}
                     commandResult={commandResults[child.id]}
@@ -1104,7 +1117,7 @@ function ControlPopupDialog({ component, childComponents, tags, values, qualitie
               </div>
             )
           })}
-          {childComponents.length === 0 && <div className="sb-control-popup-empty"><strong>NO CONTROLS</strong><span>Add a Button or Slider in Builder.</span></div>}
+          {childComponents.length === 0 && <div className="sb-control-popup-empty"><strong>{templateOnly ? 'NO WIDGETS' : 'NO CONTROLS'}</strong><span>{templateOnly ? 'Add a widget in Builder.' : 'Add a Button or Slider in Builder.'}</span></div>}
         </div>
       </section>
     </div>

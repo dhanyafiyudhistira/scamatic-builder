@@ -5,6 +5,7 @@ import { applyNodeRedImportPlan, createNodeRedImportPlan, NODE_RED_IMPORT_LIMITS
 import { validateProjectSchema } from '../../shared/project-schema.js'
 import { apiRequest } from './api.js'
 import { InfoPopover, InfoPopoverIntro, InfoPopoverSection } from './InfoPopover.jsx'
+import { HostedMqttSources } from './HostedMqttSources.jsx'
 import { applyDiscoveredThingsBoardTags } from '../../shared/thingsboard-discovery.js'
 
 export function ConnectorManager({ projectId, schema, onSchemaChange, canConfigure, canRotateSecret, draftDirty = false, directThingsBoard = false, onNotice }) {
@@ -232,7 +233,8 @@ export function ConnectorManager({ projectId, schema, onSchemaChange, canConfigu
   if (!canConfigure) return <p className="sb-muted">Connector configuration requires source.configure.</p>
   return (
     <div className="sb-connector-manager">
-      {directThingsBoard && <div className="sb-iot-connector-note"><strong>Direct ThingsBoard runtime</strong><span>Telemetry, alarms, and RPC use the managed ThingsBoard connector. No Node-RED flow is required.</span></div>}
+      {directThingsBoard && <div className="sb-iot-connector-note"><strong>Direct ThingsBoard runtime</strong><span>Connect ThingsBoard for its telemetry and RPC integration.</span></div>}
+      <HostedMqttSources schema={schema} onSchemaChange={onSchemaChange} />
       <div className="sb-connector-list">
         {connectors.map(connector => {
           const usage = connectorSourceUsage(schema, connector.id)

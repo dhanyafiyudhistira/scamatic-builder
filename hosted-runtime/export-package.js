@@ -6,6 +6,7 @@ import deploymentTargets from '../shared/runtime-deployment-targets.json' with {
 
 const runtimeDependencies = ['compression', 'dotenv', 'express', 'mongodb', 'mongoose']
 const netlifyDependencies = [...runtimeDependencies, 'serverless-http']
+export const AXUM_TARGET = 'axum'
 const runtimeHeaders = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -35,7 +36,7 @@ function productionLock(lock, version, dependencyNames) {
   return { dependencies, lock: { name: 'scamatic-hosted-runtime', version, lockfileVersion: 3, requires: true, packages } }
 }
 
-export function runtimePackageFiles(root, deployment, target = 'node') {
+export function runtimePackageFiles(root, deployment, target = AXUM_TARGET) {
   verifyDeployment(deployment)
   if (!Object.hasOwn(deploymentTargets, target)) throw new Error('Unknown hosted runtime export target.')
   root = realpathSync(root)
@@ -53,7 +54,6 @@ export function runtimePackageFiles(root, deployment, target = 'node') {
       source(dependency)
     }
   }
-  for (const entry of ['hosted-runtime/server.js', 'hosted-runtime/app.js', 'hosted-runtime/provision.js', 'hosted-runtime/verify.js']) source(entry)
   function frontend(path) {
     const absolute = realpathSync(resolve(root, 'dist-hosted', path))
     if (!absolute.startsWith(resolve(root, 'dist-hosted') + sep)) throw new Error('Invalid hosted frontend asset.')
@@ -69,6 +69,13 @@ export function runtimePackageFiles(root, deployment, target = 'node') {
   for (const name of readdirSync(resolve(root, 'dist-hosted'))) frontend(name)
   const packageVersion = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).version
   if (packageVersion !== deployment.engineVersion) throw new Error('Hosted engine version does not match this Builder.')
+  if (target === AXUM_TARGET) {
+    return axumFiles(root, files, deployment, packageVersion, json)
+  }
+  if (deployment.payload.version.schema.dataSources.some(source => source.type === 'mqtt')) {
+    throw new Error('Hosted MQTT sources require the Axum runtime target.')
+  }
+  for (const entry of ['hosted-runtime/server.js', 'hosted-runtime/app.js', 'hosted-runtime/provision.js', 'hosted-runtime/verify.js']) source(entry)
   const dependencyNames = target === 'netlify' ? netlifyDependencies : runtimeDependencies
   const { dependencies, lock } = productionLock(JSON.parse(readFileSync(resolve(root, 'package-lock.json'), 'utf8')), packageVersion, dependencyNames)
   files.set('package.json', json({ name: 'scamatic-hosted-runtime', version: packageVersion, private: true, type: 'module', engines: { node: '>=22' }, scripts: { start: 'node hosted-runtime/server.js', verify: 'node hosted-runtime/verify.js' }, dependencies }))
@@ -132,7 +139,34 @@ ${Object.entries(runtimeHeaders).map(([name, value]) => `    ${name} = ${JSON.st
   return files
 }
 
-export function exportRuntimePackage(root, deployment, target = 'node') {
+function axumFiles(root, files, deployment, engineVersion, json) {
+  const crate = 'hosted-runtime-rs'
+  for (const name of ['Cargo.toml', 'Cargo.lock']) files.set(`${crate}/${name}`, readFileSync(resolve(root, crate, name)))
+  for (const name of readdirSync(resolve(root, crate, 'src'))) {
+    if (/^[a-z_]+\.rs$/.test(name)) files.set(`${crate}/src/${name}`, readFileSync(resolve(root, crate, 'src', name)))
+  }
+  for (const name of ['Dockerfile', 'compose.yaml', 'DEPLOY.md']) files.set(name, readFileSync(resolve(root, crate, name)))
+  const bytes = Buffer.from(JSON.stringify(deployment) + '\n')
+  files.set('deployment.json', bytes)
+  files.set('deployment.sha256', Buffer.from(sha256(bytes) + '\n'))
+  files.set('LICENSE', readFileSync(resolve(root, 'LICENSE')))
+  files.set('.dockerignore', Buffer.from('.env\n.env.*\n.git\n**/target\n'))
+  files.set('.gitignore', Buffer.from('.env\n.env.*\n!.env.example\n**/target\n'))
+  files.set('.env.example', Buffer.from([
+    'MONGO_URI=', 'APP_ORIGIN=https://YOUR-RUNTIME-DOMAIN',
+    'SCADA_ADMIN_EMAIL=', 'SCADA_ADMIN_PASSWORD=', 'SCADA_RUNTIME_PIN=',
+    'CONNECTOR_ALLOWED_HOSTS=', 'CONNECTOR_POLL_INTERVAL_MS=5000', 'RUNTIME_THINGSBOARD_CREDENTIALS={}',
+    'RUNTIME_MQTT_URL=', 'RUNTIME_MQTT_USERNAME=', 'RUNTIME_MQTT_PASSWORD=', 'RUNTIME_MQTT_CA_FILE=',
+  ].join('\n') + '\n'))
+  const inventory = [...files].map(([path, content]) => ({ path, sha256: sha256(content), bytes: content.length }))
+  files.set('runtime-manifest.json', json({
+    format: RUNTIME_FILES_FORMAT, target: AXUM_TARGET, backend: 'axum-tokio', projectType: deployment.payload.project.projectType,
+    policy: deployment.policy, engineVersion, deploymentId: deployment.deploymentId, files: inventory,
+  }))
+  return files
+}
+
+export function exportRuntimePackage(root, deployment, target = AXUM_TARGET) {
   const files = runtimePackageFiles(root, deployment, target)
   const archive = createZip(files)
   if (archive.length > MAX_EXPORT_ZIP_BYTES) throw new Error('Runtime package exceeds the 3 MiB trial download limit. Reduce image sizes before exporting.')

@@ -5,6 +5,7 @@ import { PERMISSIONS, requireProjectPermission } from '../_lib/authorization.js'
 import { hasBlockingIssues, migrateProjectSchema, validateProjectSchema } from '../../shared/project-schema.js'
 import { WINCC_OUTPUT_TARGET, projectOutputTarget } from '../../shared/project-type.js'
 import { DESIGN_IMAGE_TYPE, publicDesignAssets, referencedDesignAssetIds } from '../_lib/design-assets.js'
+import { repairWinccImportedGaugeZones } from '../../shared/wincc-flow.js'
 
 export default async function handler(req, res) {
   const principal = await requirePrincipal(req, res)
@@ -16,6 +17,7 @@ export default async function handler(req, res) {
     await connectMongo()
     const project = await Project.findById(projectId).lean()
     if (!project) return res.status(404).json({ error: 'Project not found.' })
+    const templateOnly = projectOutputTarget(project) === WINCC_OUTPUT_TARGET
 
     if (req.method === 'GET') {
       if (!(await requireProjectPermission(principal, res, project, PERMISSIONS.BUILDER_READ))) return
@@ -24,15 +26,17 @@ export default async function handler(req, res) {
         project.svgAssetId ? ScadaAsset.findById(project.svgAssetId).select({ content: 1 }).lean().exec() : null,
       ])
       if (!data) return res.status(404).json({ error: 'Project draft not found.' })
-      return res.status(200).json({ ...data, svg: asset?.content || null })
+      const schema = templateOnly ? repairWinccImportedGaugeZones(data.schema) : data.schema
+      return res.status(200).json({ ...data, schema, ...(schema !== data.schema && { draftRepaired: true }), svg: asset?.content || null })
     }
 
     if (req.method === 'PUT') {
       if (!(await requireProjectPermission(principal, res, project, PERMISSIONS.BUILDER_WRITE)) || !requireCsrf(req, res, principal)) return
       const { schema: inputSchema, revision } = req.body || {}
-      const schema = migrateProjectSchema(inputSchema)
+      const migrated = migrateProjectSchema(inputSchema)
+      const schema = templateOnly ? repairWinccImportedGaugeZones(migrated) : migrated
       if (schema?.project?.id !== projectId) return res.status(400).json({ error: 'Schema project id does not match projectId.' })
-      const issues = validateProjectSchema(schema, { templateOnly: projectOutputTarget(project) === WINCC_OUTPUT_TARGET })
+      const issues = validateProjectSchema(schema, { templateOnly })
       if (hasBlockingIssues(issues)) return res.status(422).json({ error: 'Draft schema is invalid.', issues })
       const currentRevision = Number(revision)
       if (!Number.isInteger(currentRevision) || currentRevision < 1) return res.status(400).json({ error: 'A valid draft revision is required.' })

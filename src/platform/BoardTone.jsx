@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { useThemeTone } from './ThemeTone.jsx'
+import { THEME_TONES } from './theme-tones.js'
 
 export const BOARD_TONE_STORAGE_KEY = 'scamatic.board-tone'
 export const LEGACY_BOARD_TONE_STORAGE_KEY = 'scamatic.builder.board-tone'
@@ -8,23 +10,27 @@ export function normalizeBoardTone(value) {
   return BOARD_TONES.includes(value) ? value : 'dark'
 }
 
-export function readBoardTone(storage) {
+function readBoardTone() {
   try {
-    const target = storage || globalThis.localStorage
-    return normalizeBoardTone(target?.getItem(BOARD_TONE_STORAGE_KEY) || target?.getItem(LEGACY_BOARD_TONE_STORAGE_KEY))
+    const storage = window.localStorage
+    const saved = storage.getItem(BOARD_TONE_STORAGE_KEY) || storage.getItem(LEGACY_BOARD_TONE_STORAGE_KEY)
+    return BOARD_TONES.includes(saved) ? saved : null
   } catch {
-    return 'dark'
+    return null
   }
 }
 
 export function useBoardTone() {
-  const [boardTone, setBoardTone] = useState(readBoardTone)
+  const themeTone = useThemeTone()
+  const [preference, setPreference] = useState(readBoardTone)
 
-  useEffect(() => {
-    try { globalThis.localStorage?.setItem(BOARD_TONE_STORAGE_KEY, boardTone) } catch { /* Storage can be unavailable in private contexts. */ }
-  }, [boardTone])
+  function setBoardTone(value) {
+    const tone = normalizeBoardTone(value)
+    setPreference(tone)
+    try { window.localStorage.setItem(BOARD_TONE_STORAGE_KEY, tone) } catch { /* Keep the selection for this session. */ }
+  }
 
-  return [boardTone, setBoardTone]
+  return [preference ?? THEME_TONES[themeTone].scheme, setBoardTone]
 }
 
 export function BoardToneToggle({ value, onChange, compact = false }) {
